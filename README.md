@@ -4,7 +4,7 @@
 
 在云服务器执行一行命令，就能用电脑或手机浏览器管理房间、地面与洞穴、创意工坊模组和 StarveJIT。关闭 SSH 后，面板与游戏继续运行。无需下载桌面客户端，也无需在服务器上安装 Rust、Node.js 或数据库。
 
-[下载正式版](https://github.com/gatew064-eng/dst-server-panel/releases/latest) · [安装与排错](docs/CONNECT.md) · [面板使用手册](docs/OPERATIONS.md) · [版本更新与回退](docs/UPDATES.md) · [源码编译](https://github.com/gatew064-eng/dst-server-panel/blob/main/console/README.md)
+[下载正式版](https://github.com/gatew064-eng/dst-server-panel/releases/latest) · [安装与排错](docs/CONNECT.md) · [面板使用手册](docs/OPERATIONS.md) · [版本更新与回退](docs/UPDATES.md) · [源码编译](https://github.com/gatew064-eng/dst-server-panel/blob/main/console/README.md) · [参考项目与致谢](#参考项目与致谢)
 
 ## 第一次安装
 
@@ -64,8 +64,19 @@ sudo campfire stop && curl -fsSL https://github.com/gatew064-eng/dst-server-pane
 
 内置 StarveJIT v1.2.12。遇到新游戏构建尚未适配的情况，可以停服后切回官方原版。模组动态设置由隔离的 Lua 解析进程读取。依赖真实游戏运行环境的复杂选项可能需要手动配置。请只启用可信模组。
 
+## 参考项目与致谢
+
+感谢以下两个开源项目的作者和贡献者。它们分别为营火的服务器管理功能和游戏运行引擎提供了支持。
+
+| 来源项目 | 营火如何使用 |
+| --- | --- |
+| [DMP · miracleEverywhere/dst-management-platform-api](https://github.com/miracleEverywhere/dst-management-platform-api) | 房间与分片管理、创意工坊搜索、模组配置和受限 Lua 解析流程参考了 DMP。营火用 Rust 独立实现这些管理功能，运行时无需部署 DMP 后端或数据库。 |
+| [StarveJIT · f1sherb0y/StarveJIT](https://github.com/f1sherb0y/StarveJIT) | 营火内置 [StarveJIT v1.2.12 的 Linux x64 专服运行库](https://github.com/f1sherb0y/StarveJIT/releases/tag/v1.2.12) `libstarvejit.so` 和 `libstarvejit_dst.so`。这两份文件来自上游原始发行包。营火负责版本管理、游戏构建兼容性检查、启动和分片加载状态展示。 |
+
+[查看参考代码、上游文件校验值和第三方许可证](THIRD_PARTY.md)
+
 ## 开发与许可
 
 [编译说明](https://github.com/gatew064-eng/dst-server-panel/blob/main/console/README.md) · [发布新版](docs/UPDATES.md) · [验证记录](docs/VALIDATION.md) · [第三方来源](THIRD_PARTY.md) · [MIT 许可证](LICENSE)
 
-营火管理器的原创代码使用 MIT 许可证。项目参考了 [DMP](https://github.com/miracleEverywhere/dst-management-platform-api) 的管理流程，使用 [StarveJIT](https://github.com/f1sherb0y/StarveJIT) 的官方运行库。第三方内容保留各自许可证。项目不包含游戏本体、工坊模组、玩家存档或服务器令牌。
+营火管理器的原创代码使用 MIT 许可证。第三方内容保留各自许可证。项目不包含游戏本体、工坊模组、玩家存档或服务器令牌。
