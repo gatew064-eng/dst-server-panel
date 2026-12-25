@@ -193,12 +193,14 @@ pub(super) fn upgrade(p: &Layout, expected: &str) -> Any<String> {
     }
     p.jobs
         .stage(format!("下载 v{} 的 Linux x64 专服组件", r.version));
-    let url = format!("{API}/releases/assets/{}", r.asset);
-    let data=fetch::request(p,&url,"application/octet-stream",None,16<<20)
-        .or_else(|_|{
-            p.jobs.check()?;
-            fetch::request(p,&format!("https://github.com/f1sherb0y/StarveJIT/releases/download/v{0}/StarveJIT-v{0}-linux-x64-dst-server.tar.gz",r.version),"application/octet-stream",None,16<<20)
-        })?;
+    let url=format!("https://github.com/f1sherb0y/StarveJIT/releases/download/v{0}/StarveJIT-v{0}-linux-x64-dst-server.tar.gz",r.version);
+    let data = super::mirror::package(
+        p,
+        &url,
+        Some(format!("{API}/releases/assets/{}", r.asset)),
+        r.size,
+        &r.hash,
+    )?;
     p.jobs.stage("校验发布摘要、ELF 和专服构建");
     let (manifest, files) = unpack(&r, &data)?;
     let raw = serde_json::to_vec(&manifest)?;

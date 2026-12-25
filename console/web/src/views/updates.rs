@@ -67,7 +67,7 @@ pub(super) fn center(s: &Page) -> Markup {
             }
             @if !lab {
                 (item("download","营火管理面板",
-                    &format!("当前 v{} · GitHub 正式版",s.summary.version),
+                    &format!("当前 v{} · GitHub 正式版 · {}",s.summary.version,cloud.mirror),
                     if !cloud.managed {pill("手动部署","")}
                     else if s.panel_switch || !cloud.pending.is_empty(){pill("正在更新","doing")}
                     else if cloud.release.as_ref().is_some_and(|r|r.newer){pill("有新版本","warn")}

@@ -190,13 +190,23 @@ pub(super) fn install(p: &Layout) -> Any<String> {
         None
     };
     storage::store(&marker, p.game.as_os_str().as_bytes())?;
-    let result = fetch::run(
-        &p.jobs,
-        &mut cmd,
-        &scratch.0.join("steam.log"),
-        5400,
-        "SteamCMD",
-    );
+    let log = scratch.0.join("steam.log");
+    let mut result = fetch::run(&p.jobs, &mut cmd, &log, 5400, "SteamCMD");
+    // On a transient login/bootstrap failure SteamCMD can exit with 8. Retry
+    // once using the same install path. Never delete or reset a partial download.
+    if result
+        .as_ref()
+        .is_err_and(|err| err.downcast_ref::<fetch::SteamRetry>().is_some())
+    {
+        p.jobs
+            .stage("SteamCMD 返回 8，保留当前进度，3 秒后自动重试一次");
+        for _ in 0..12 {
+            p.jobs.check()?;
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        p.jobs.check()?;
+        result = fetch::run(&p.jobs, &mut cmd, &log, 5400, "SteamCMD");
+    }
     if !result.as_ref().is_ok_and(|out| progress_log(out)) || !complete(p) {
         let reason = result
             .err()

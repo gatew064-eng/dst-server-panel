@@ -13,6 +13,8 @@ use std::{
 };
 mod fetch;
 mod library;
+#[cfg(unix)]
+mod mirror;
 pub(crate) use library::search;
 #[cfg(target_os = "linux")]
 mod panel;
@@ -55,7 +57,10 @@ impl Jobs {
     pub fn status(&self) -> Maintenance {
         let mut state = self.state.lock().unwrap().clone();
         #[cfg(target_os = "linux")]
-        crate::panel_boot::describe(&mut state.panel);
+        {
+            crate::panel_boot::describe(&mut state.panel);
+            state.panel.mirror = mirror::label();
+        }
         #[cfg(not(target_os = "linux"))]
         {
             state.panel.running = env!("CARGO_PKG_VERSION").into();

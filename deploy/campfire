@@ -19,7 +19,28 @@ address() {
     openssl x509 -in "$conf/panel.crt" -noout -fingerprint -sha256 -enddate
     echo '管理员密钥    sudo campfire key'
 }
+mirror_policy() {
+    if (( $# == 0 )); then
+        if [[ -s $conf/mirror ]]; then cat "$conf/mirror";else echo auto;fi
+        return
+    fi
+    root_only mirror
+    local mirror=${1%/} temp
+    if [[ $mirror != auto && $mirror != direct ]]; then
+        local re='^https://[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?(/[a-zA-Z0-9.~_-]+)*$'
+        [[ $mirror =~ $re && $mirror != *..* && ${#mirror} -le 250 ]] || {
+            echo '镜像请填写 auto、direct 或 HTTPS 前缀，不包含账号、查询参数和下载文件名。' >&2
+            return 2
+        }
+    fi
+    temp=$(mktemp "$conf/mirror.XXXXXXXX")
+    printf '%s\n' "$mirror" >"$temp"
+    chmod 0644 "$temp"
+    mv -Tf "$temp" "$conf/mirror"
+    printf '下载线路已设置为 %s，下一次下载直接生效。\n' "$mirror"
+}
 case ${1:-status} in
+    mirror) shift; mirror_policy "$@" ;;
     address|url) address ;;
     key)
         root_only key
@@ -38,6 +59,6 @@ case ${1:-status} in
         ;;
     start|stop|restart) root_only "$1"; systemctl "$1" "$unit" ;;
     logs) root_only logs; journalctl -u "$unit" -n 80 --no-pager ;;
-    help|--help|-h) echo 'campfire status | address | key | version | start | stop | restart | logs' ;;
+    help|--help|-h) echo 'campfire status | address | key | mirror [auto|direct|https://...] | version | start | stop | restart | logs' ;;
     *) echo '未知操作，请运行 campfire help' >&2; exit 2 ;;
 esac

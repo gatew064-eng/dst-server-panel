@@ -2,7 +2,7 @@
 
 ## 安装
 
-适用于使用 systemd 的 Ubuntu x86-64 主机。普通用户需有 sudo 权限。进入云厂商网页终端或 SSH 后执行。
+适用于以 systemd 启动的 Ubuntu x86-64 主机。Ubuntu 24.04.3 LTS 已完成本地虚拟机验证，22.04 LTS 按依赖判断可用，未做实机验证。ARM64 和普通容器不适用。普通用户需有 sudo 权限。进入云厂商网页终端或 SSH 后执行。
 
 ```bash
 curl -fsSL https://github.com/gatew064-eng/dst-server-panel/releases/latest/download/install.sh | bash
@@ -17,6 +17,36 @@ bash install.sh
 ```
 
 安装只部署面板和运行依赖。首次在面板「更新中心」安装游戏时才使用 SteamCMD。管理器不修改云安全组和防火墙。若云主机没有公网入口，请先确认有可用的公网地址或转发规则。
+
+## 镜像与下载线路
+
+GitHub 首页或 Release 无法访问时，下面这条命令从 jsDelivr 获取固定版本的安装脚本，优先通过 gh-proxy.com 下载 v1.4.1 运行包。也可以把最后的地址换成 `https://ghproxy.net` 或你的 HTTPS 镜像前缀。
+
+```bash
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v1.4.1/install.sh | bash -s -- --mirror https://gh-proxy.com
+```
+
+自定义镜像应接受「前缀 + 斜杠 + 完整 GitHub 下载 URL」的请求，支持带路径和端口的 HTTPS 前缀。请勿填写账号、令牌、查询参数、片段或文件名。指定前缀后会优先尝试它，失败仍会尝试原站和其他内置线路。安装器会保存显式传入的 `--mirror` 设置。
+
+| 终端命令 | 下次下载使用的线路 |
+| --- | --- |
+| `sudo campfire mirror` | 查看当前设置 |
+| `sudo campfire mirror auto` | 默认先尝试 GitHub，再依次尝试 gh-proxy.com 和 ghproxy.net |
+| `sudo campfire mirror direct` | 只使用 GitHub，禁用公共加速及备用 CDN |
+| `sudo campfire mirror https://gh-proxy.com` | 首选这条公共加速线路 |
+| `sudo campfire mirror https://mirror.example.com/github` | 首选自己的镜像，请将示例地址替换为实际前缀 |
+
+从 v1.4.0 **网页更新**只替换面板程序，原来的终端工具可能还没有 `mirror` 子命令。自动换源已生效。如需调整，可将 `auto`、`direct` 或可信 HTTPS 前缀单独写入 `/etc/campfire/mirror`。例如以下命令会将首选线路设置为 ghproxy.net。
+
+```bash
+printf '%s\n' 'https://ghproxy.net' | sudo tee /etc/campfire/mirror >/dev/null
+```
+
+使用 v1.4.1 终端安装器升级后可以直接使用表中的命令。设置由服务器管理员维护，面板无需重启。安装时若只允许使用 GitHub，应从 GitHub 获取安装器并选择 `--mirror direct`。这项设置不控制你在命令开头用 curl 选择的脚本地址。
+
+- **适用范围**　营火面板和 StarveJIT 的公开发行包。引擎已内置，正常启服无需再次从 GitHub 下载。检查新的 StarveJIT 版本和获取其兼容性资料仍需访问上游。专服和创意工坊走 Steam，系统依赖走 Ubuntu 软件源。
+- **来源和校验**　加速服务可以看到请求方 IP 和公开文件路径。面板不会把管理员密钥、Klei 令牌或世界文件发给镜像。运行包须与版本信息中的长度和 SHA-256 一致。校验无法替代对脚本或版本信息来源的信任。网络条件和 CDN 缓存可能影响可用性。
+- **离线传包**　如已从同一次正式发行取得 `install.sh` 与运行包，可在文件所在目录执行 `bash install.sh --archive ./Campfire-1.4.1-Ubuntu-x86_64.tar.gz`。系统依赖和游戏内容仍需另外准备。
 
 ## 指定访问地址与证书
 
@@ -67,6 +97,6 @@ v1.4.0 起可在「更新中心 → 营火管理面板」检查并安装正式�
 1. 运行 `sudo campfire status`。状态应为 `active`。若未启动，检查 `sudo campfire logs`。
 2. 确认浏览器使用打印的完整 HTTPS 地址。主机、端口、来源不匹配时应用会拒绝请求。检查是否有其他程序占用端口。
 3. 检查云安全组、主机防火墙和 NAT 入站规则。游戏 UDP 端口与面板 TCP 端口用途不同。
-4. 更新专服或引擎时如遇下载错误，请分别确认云主机可以访问 Steam 或 GitHub。安装器不会绕过 TLS 校验，也不会使用未知镜像。
+4. 更新专服或引擎时如遇下载错误，请分别确认云主机可以访问 Steam 或 GitHub。若 SteamCMD 返回 8，面板会对可重试的情况等待 3 秒再试一次。仍未完成时可在「更新中心」选择「继续安装」。
 
 [返回首页](../README.md) · [面板操作](OPERATIONS.md)

@@ -22,8 +22,10 @@ install -m 0644 docs/*.{md,json,png} "$tmp/$dir/docs/"
 tar -C "$tmp" --format=ustar --owner=0 --group=0 --numeric-owner --sort=name -czf "out/$file" "$dir"
 (cd out && sha256sum "$file" >"$file.sha256")
 sha=$(cut -c1-64 "out/$file.sha256")
-sed -E "s/^(    local version=)'[^']+' sha='[[:xdigit:]]{64}'/\\1'$version' sha='$sha'/" install.sh >out/install.sh
-grep -Fq "sha='$sha'" out/install.sh
+bytes=$(stat -c %s "out/$file")
+sed -E -e "s/^# campfire-release-v1 .*/# campfire-release-v1 $version $bytes $sha/" -e "s/^(    local version=)'[^']+' sha='[[:xdigit:]]{64}' bytes='[[:digit:]]+'/\\1'$version' sha='$sha' bytes='$bytes'/" install.sh >out/install.sh
+grep -Fq "sha='$sha' bytes='$bytes'" out/install.sh
+grep -Fxq "# campfire-release-v1 $version $bytes $sha" out/install.sh
 chmod 0755 out/install.sh
 (cd out && sha256sum install.sh >install.sh.sha256)
 printf '%s\n' "out/$file" "out/$file.sha256" "out/install.sh" "out/install.sh.sha256"

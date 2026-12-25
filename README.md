@@ -1,68 +1,110 @@
-# 营火 Campfire
+<p align="center">
+  <img src="docs/campfire.png" width="100%" alt="营火 Campfire · 饥荒联机版专用服务器管理面板">
+</p>
 
-**《饥荒联机版》专用服务器管理面板** · Ubuntu x86-64 · Rust / WebAssembly · MIT
+<h3 align="center">点起营火，等朋友们回来过冬。</h3>
 
-在云服务器执行一行命令，就能用电脑或手机浏览器管理房间、地面与洞穴、创意工坊模组和 StarveJIT。关闭 SSH 后，面板与游戏继续运行。无需下载桌面客户端，也无需在服务器上安装 Rust、Node.js 或数据库。
+<p align="center">
+  一行命令部署到 Ubuntu，在浏览器里管理地面、洞穴、创意工坊和存档。<br>
+  由 Rust 构建，内置 StarveJIT。关掉电脑，朋友们也能继续冒险。
+</p>
 
-[下载正式版](https://github.com/gatew064-eng/dst-server-panel/releases/latest) · [安装与排错](docs/CONNECT.md) · [面板使用手册](docs/OPERATIONS.md) · [版本更新与回退](docs/UPDATES.md) · [源码编译](https://github.com/gatew064-eng/dst-server-panel/blob/main/console/README.md) · [参考项目与致谢](#参考项目与致谢)
+<p align="center">
+  <a href="#快速安装"><strong>快速安装</strong></a>　·　
+  <a href="#第一次开服">开服指南</a>　·　
+  <a href="#联机与兼容性">联机兼容性</a>　·　
+  <a href="#面板预览">面板预览</a>　·　
+  <a href="https://github.com/gatew064-eng/dst-server-panel/releases/latest">下载正式版</a>
+</p>
 
-## 第一次安装
+## 快速安装
 
-在 **Ubuntu 云服务器终端** 执行以下命令。支持 root 或具备 sudo 权限的账号，需要 systemd、curl 和 CA 证书。
+在 **Ubuntu x86-64 云服务器** 的终端执行。需要 systemd、curl、CA 证书和 root 或 sudo 权限。本地电脑和手机只需浏览器。
+
+**GitHub 直连**　获取最新正式版，运行包下载失败时自动换源。
 
 ```bash
 curl -fsSL https://github.com/gatew064-eng/dst-server-panel/releases/latest/download/install.sh | bash
 ```
 
-1. 等待安装器校验运行包、准备依赖并启动后台服务。终端会显示 **HTTPS 访问地址、证书指纹和首次登录密钥**。以后可用 `sudo campfire address` 和 `sudo campfire key` 再次查看。
-2. 在云安全组和已启用的主机防火墙中放行 **TCP 17371**，建议只允许管理员的公网 IP。用浏览器打开终端打印的地址。默认使用自签名证书，首次登录前请核对 SHA-256 指纹。
-3. 进入「更新中心 → 饥荒联机版专用服务器」，点击「一键安装」。游戏本体由 SteamCMD 单独下载。建议为专服、模组和备份预留至少 10 GiB 可用磁盘。
-4. 在「房间设置」中填写 Klei 服务器令牌，关闭离线模式。公开房间还需关闭「仅局域网」。按房间设置放行游戏 UDP 端口，首个房间默认地面 11015、洞穴 11016。到「运行概览」启动房间。
-
-使用弹性 IP、NAT 或自有域名时，可[指定访问地址和 HTTPS 证书](docs/CONNECT.md)。[查看安装脚本](https://github.com/gatew064-eng/dst-server-panel/blob/main/install.sh)。
-
-## 更新营火面板
-
-### 已经安装 v1.4.0 或更高版本
-
-使用管理员密钥登录，在 **更新中心 → 营火管理面板** 点击 **一键更新**。可以先点「检查更新」查看版本和下载大小。检查时允许房间运行，切换版本前请保存世界、停止所有房间并保存其他标签页的草稿。
-
-面板从本项目的 GitHub 正式版获取 Linux 运行包，校验后只提取面板程序。服务会短暂重启，网页自动重连。新版必须通过原管理员密钥登录、房间读取和版本检查，否则自动恢复上一版。成功更新后也可在同一位置手动恢复上一个面板版本。
-
-**更新会保留地面与洞穴存档、模组及参数、房间配置、备份、管理员与成员密钥、访问地址和证书。** 游戏专服、工坊模组和已安装的 StarveJIT 引擎各自独立更新。
-
-### 从 v1.3.0 升级
-
-v1.3.0 还没有面板更新入口。使用原一键安装命令部署的用户，先备份并停止全部房间，然后在服务器终端执行一次以下命令。升级后用原地址和密钥登录，刷新页面即可看到新入口。
+**镜像加速**　访问 GitHub 困难时，改用这条命令安装 v1.4.1。
 
 ```bash
-sudo campfire stop && curl -fsSL https://github.com/gatew064-eng/dst-server-panel/releases/latest/download/install.sh | bash
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v1.4.1/install.sh | bash -s -- --mirror https://gh-proxy.com
 ```
 
-如果之前使用 `./start.sh` 手动运行，请先阅读[迁移说明](docs/CONNECT.md)，避免误用新目录。
+两条命令任选其一。加速版通过 jsDelivr 获取脚本，优先从 gh-proxy.com 下载运行包。安装器会核对文件大小和 SHA-256。只使用你信任的脚本来源。
+
+[自定义镜像与排错](docs/CONNECT.md)　·　[查看安装脚本](https://github.com/gatew064-eng/dst-server-panel/blob/main/install.sh)　·　[已有面板如何升级](#更新与回退)
+
+## 第一次开服
+
+| 步骤 | 操作 |
+| --- | --- |
+| **01　登录面板** | 安装结束后，终端会显示 HTTPS 地址、证书指纹和管理员密钥。建议只向自己的公网 IP 放行 TCP `17371`。打开地址，核对自签名证书指纹后登录。 |
+| **02　安装专服** | 打开「更新中心 → 饥荒联机版专用服务器」，点击「一键安装」。面板通过 SteamCMD 获取官方专服。建议为游戏、模组和备份预留至少 10 GiB 磁盘空间。 |
+| **03　开放房间** | 在「房间设置 → 网络与权限」填入 [Klei 服务器令牌](https://accounts.klei.com/account/game/servers?game=DontStarveTogether)，关闭「离线模式」。公开房间还需关闭「仅局域网」。按实际设置放行游戏 UDP 端口，首个房间默认地面 `11015`、洞穴 `11016`。 |
+| **04　启动世界** | 在「StarveJIT 引擎」确认已选择 StarveJIT 并保存，回到「运行概览」点击「启动房间」。朋友在游戏内加入房间，管理员密钥只留给服主。 |
+
+忘了地址或密钥，可以在服务器终端运行 `sudo campfire address` 或 `sudo campfire key`。使用弹性 IP、NAT 或自有域名时，请看[地址与证书设置](docs/CONNECT.md)。
+
+## 联机与兼容性
+
+### 朋友需要安装 StarveJIT 吗？
+
+**通常可以用原版客户端加入。** 营火只给云端的地面和洞穴进程加载 StarveJIT。根据[上游联机说明](https://github.com/f1sherb0y/StarveJIT/blob/v1.2.12/README.md#兼容性)和[伴生模组声明](https://github.com/f1sherb0y/StarveJIT/blob/v1.2.12/workshop/modinfo.lua#L38-L39)，队友无需订阅它。客户端和专服仍须使用相同的**游戏版本**，房间要求所有人安装的模组也要同步。
+
+### 怎么确认引擎已启用？
+
+启动后看「运行概览」的绿色状态栏。双世界应显示 **2 / 2 个分片已确认 JIT 开启**。打开「引擎详情」，地面与洞穴应分别显示「StarveJIT 已加载 · JIT 开启」。仅地面的房间检查一个分片即可。安装校验只说明运行库完整，加载状态以本次进程的启动日志为准。
+
+如果游戏刚更新，先到「更新中心」检查匹配的 StarveJIT。暂时没有兼容版本时，停服后选择「官方原版」并保存，再启动原有世界。
+
+| 环境 | 当前验证范围 |
+| --- | --- |
+| Ubuntu 24.04.3 LTS · x86-64 | 在本地 2 核、4 GiB 虚拟机完成专服安装、面板升级、离线双世界启动、引擎加载、读档和保存。 |
+| Ubuntu 22.04 LTS · x86-64 | 按系统依赖判断可用，本次未上机验证。新部署建议选 24.04 LTS。 |
+| 公网多人联机 | 原版客户端加入、玩家往返洞穴、断线重连和大型模组组合尚未在这套环境实测。 |
+
+[查看验证记录](docs/VALIDATION.md)　·　[查看引擎实机截图](docs/engine.png)
 
 ## 面板预览
 
-![营火更新中心，顶部可检查面板版本、一键更新或恢复上版](docs/upgrade.png)
+**地面与洞穴，一屏看清。** 分别查看两个世界的主线程占用、内存、游戏天数和引擎状态。下图是 v1.4.1 离线空房的实机画面，资源数字仅代表截图当时的状态。
 
-图中的 v1.3.99 是演示回退机制使用的隔离测试版本。实际按钮显示本机上一次成功运行的版本。
+![营火运行概览，地面和洞穴均已加载 StarveJIT](docs/running.png)
 
-| 功能 | 可在浏览器完成的操作 |
-| --- | --- |
-| 房间与世界 | 创建、复制和导入房间，独立设置地面与洞穴，查看分片状态、CPU、内存和日志 |
-| 创意工坊 | 按名称、编号或链接搜索，添加并下载模组，按分片配置，开服前同步 |
-| StarveJIT | 切换官方原版和 StarveJIT，检查适配的游戏构建，查看两个分片的实际加载回执 |
-| 存档与权限 | 创建和恢复备份，管理玩家名单，为成员分配特定房间的只读或运维密钥 |
+<details>
+<summary><strong>创意工坊</strong>　搜索、下载和配置模组</summary>
 
-![创意工坊搜索与添加模组](docs/workshop.png)
+按名称、编号或链接搜索，添加后可按分片启用，开服前同步。模组的动态选项由隔离的 Lua 进程读取，依赖游戏环境的复杂选项可能需要手动配置。请只启用可信模组。
 
-[登录界面](docs/login.png) · [已安装模组](docs/library.png) · [动态参数](docs/dynamic.png) · [列表参数](docs/lists.png) · [手机界面](docs/workshop-phone.png)
+![在创意工坊搜索和添加模组](docs/workshop.png)
 
-## 低配服务器的使用建议
+[已安装模组](docs/library.png) · [动态参数](docs/dynamic.png) · [列表参数](docs/lists.png) · [手机界面](docs/workshop-phone.png)
 
-管理面板使用预编译的 Linux 程序，网页内嵌在同一个可执行文件中。维护任务串行执行，面板仅在管理员请求时访问 GitHub 检查自身版本。面向双核、4 GiB 主机，建议先开一个含地面和洞穴的房间，再根据单核负载和内存余量逐步添加模组。实际可承载人数取决于处理器、世界规模和模组。
+</details>
 
-内置 StarveJIT v1.2.12。遇到新游戏构建尚未适配的情况，可以停服后切回官方原版。模组动态设置由隔离的 Lua 解析进程读取。依赖真实游戏运行环境的复杂选项可能需要手动配置。请只启用可信模组。
+<details>
+<summary><strong>房间与备份</strong>　管理多个世界，给朋友分配权限</summary>
+
+可以创建、复制或导入房间，独立设置地面与洞穴，备份和恢复世界。需要朋友协助管理时，可以给成员分配指定房间的只读或运维密钥。
+
+[登录界面](docs/login.png) · [面板使用手册](docs/OPERATIONS.md)
+
+</details>
+
+## 更新与回退
+
+**v1.4.0 及以上托管版**　保存世界并停止所有房间，在「更新中心 → 营火管理面板」点击「一键更新」。网页会自动重连。如果新版无法通过原密钥登录、房间读取和版本检查，服务会自动回退。成功后也可以在同一位置恢复上个面板版本。
+
+**v1.3.0 或旧面板无法连接 GitHub**　先备份、保存并停止所有房间，执行 `sudo campfire stop`，再选用上面的安装命令。使用原地址和密钥登录。手动运行 `./start.sh` 的用户请先阅读[迁移说明](docs/CONNECT.md)。
+
+面板更新保留存档、模组及参数、房间配置、备份、密钥和证书。游戏专服、模组和引擎分别更新。[更新与回退指南](docs/UPDATES.md)
+
+## 低配主机建议
+
+面板和网页打包成一个预编译程序，无需在云端安装 Rust、Node.js 或数据库。维护任务依次执行。双核 4 GiB 主机建议先开一个地面与洞穴并存的房间，再逐步添加模组，观察有玩家活动时的主线程和可用内存。能带多少人取决于处理器、世界规模和模组。
 
 ## 参考项目与致谢
 

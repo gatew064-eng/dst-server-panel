@@ -38,6 +38,14 @@ fn tail(f: &Path) -> String {
     let _ = reader.take(16384).read_to_end(&mut bytes);
     String::from_utf8_lossy(&bytes).into_owned()
 }
+#[derive(Debug)]
+pub(super) struct SteamRetry;
+impl std::fmt::Display for SteamRetry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SteamCMD 返回 8，稍后可继续安装；请检查 Steam 网络和磁盘")
+    }
+}
+impl std::error::Error for SteamRetry {}
 pub(super) fn run(
     jobs: &Jobs,
     cmd: &mut Command,
@@ -87,6 +95,13 @@ pub(super) fn run(
                 ("curl", 60) => "系统证书校验失败",
                 ("curl", 63) => "下载超出大小限制",
                 ("SteamCMD", _) if output.contains("No space") => "磁盘空间不足",
+                ("SteamCMD", 8)
+                    if !output.contains("No subscription")
+                        && !output.contains("Disk write failure")
+                        && !output.contains("Permission denied") =>
+                {
+                    return Err(SteamRetry.into())
+                }
                 ("SteamCMD", _) => "检查 Steam 连接、32 位依赖或剩余空间，可继续安装",
                 _ => "请检查网络、磁盘与安装权限",
             };
@@ -166,6 +181,10 @@ pub(super) fn request(
         "5",
         "--connect-timeout",
         "9",
+        "--speed-limit",
+        "512",
+        "--speed-time",
+        "16",
         "--max-time",
         &timeout.to_string(),
         "--max-filesize",

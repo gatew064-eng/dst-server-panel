@@ -12,14 +12,15 @@ conf=/etc/campfire
 home=/var/lib/campfire
 unit=/etc/systemd/system/campfire.service
 cli=/usr/local/bin/campfire
-host='' port='' cert='' key=''
+host='' port='' cert='' key='' mirror=''
 while (( $# )); do
     case "$1" in
         --host) host=${2:?缺少公网 IPv4 或域名}; shift 2 ;;
+        --mirror) mirror=${2:?缺少镜像前缀}; shift 2 ;;
         --port) port=${2:?缺少端口}; shift 2 ;;
         --cert) cert=${2:?缺少证书路径}; shift 2 ;;
         --key) key=${2:?缺少私钥路径}; shift 2 ;;
-        *) fail "未知参数 $1。支持 --host 地址 --port 端口 --cert 证书 --key 私钥。" ;;
+        *) fail "未知参数 $1。支持 --host 地址 --port 端口 --cert 证书 --key 私钥 --mirror HTTPS前缀。" ;;
     esac
 done
 [[ ( -z $cert && -z $key ) || ( -f $cert && -f $key ) ]] || fail '请同时提供可读的证书与私钥文件。'
@@ -98,6 +99,7 @@ if systemctl is-active --quiet campfire.service; then
     if [[ $host == "$oldhost" && $port == "$oldport" && -z $cert ]] &&
         cmp -s "$src/bin/dst-console" "$root/current/bin/dst-console" && healthy; then
         echo '当前版本已经运行，原有房间、密钥和服务保持不变。'
+        if [[ -n $mirror ]];then "$cli" mirror "$mirror";fi
         "$cli" address
         exit 0
     fi
@@ -172,6 +174,7 @@ if [[ $mode == self ]]; then touch "$conf/self-signed"; else rm -f -- "$conf/sel
 printf 'CAMPFIRE_HOST=%s\nCAMPFIRE_PORT=%s\n' "$host" "$port" >"$tmp/panel.env"
 install -m 0644 "$tmp/panel.env" "$conf/panel.env"
 install -m 0755 "$src/deploy/campfire" "$cli"
+if [[ -n $mirror ]];then "$cli" mirror "$mirror";fi
 install -m 0644 "$src/deploy/campfire.service" "$unit"
 systemctl daemon-reload
 systemctl enable --now campfire.service

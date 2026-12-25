@@ -47,3 +47,7 @@
 | 765779 | 5445856 | `17fdacd3f5f6601f8a3ba95e0b0324db8d0164fdc8da01f12dc7da7a950eaf67` |
 
 第三方的授权声明仅适用于各自组件。本地交付没有替项目所有者选择营火自身的对外发布许可证。
+
+## 公开下载线路
+
+面板默认从 GitHub 获取发行信息。使用镜像时，安装脚本或备用版本信息可由 [jsDelivr](https://www.jsdelivr.com/) 分发，公开运行包可经 [gh-proxy.com](https://gh-proxy.com/) 和 [ghproxy.net](https://ghproxy.net/) 下载。第三方服务的可用性和缓存时效由各自运营者决定。服务器管理员可指定 HTTPS 前缀或选择仅使用 GitHub，详见[部署说明](docs/CONNECT.md)。

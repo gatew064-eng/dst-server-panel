@@ -1,10 +1,9 @@
 //! Owner-initiated updates use only the public repository below. A client may
 //! pin an observed digest, never a download URL, command or storage location.
-use super::{fetch, Any, Layout};
+use super::{fetch, mirror, Any, Layout};
 use crate::{catalog, panel_boot};
 use camp_core::{Action, PanelRelease};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 const API: &str = "https://api.github.com/repos/gatew064-eng/dst-server-panel";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -53,6 +52,61 @@ fn parse(v: &Value) -> Any<PanelRelease> {
         .to_ascii_lowercase();
     Ok(release)
 }
+// Read a strict data record only, never evaluate downloaded shell code.
+// This channel is independent of public/custom binary acceleration proxies.
+fn index(bytes: &[u8]) -> Any<PanelRelease> {
+    let mut rows = std::str::from_utf8(bytes)?
+        .lines()
+        .filter_map(|l| l.strip_prefix("# campfire-release-v1 "));
+    let fields = rows
+        .next()
+        .ok_or("缺少营火版本信息")?
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    let [version, len, hash] = fields.as_slice() else {
+        return Err("面板版本信息异常".into());
+    };
+    let size = len.parse::<u64>()?;
+    if rows.next().is_some()
+        || catalog::ver(version).is_none()
+        || !catalog::sha(hash)
+        || !(1..=32 << 20).contains(&size)
+    {
+        return Err("无法验证面板版本信息".into());
+    }
+    Ok(PanelRelease {
+        version: version.to_string(),
+        size,
+        sha256: hash.to_ascii_lowercase(),
+        newer: catalog::ver(version) > catalog::ver(VERSION),
+        asset: 0,
+    })
+}
+fn latest(p: &Layout) -> Any<PanelRelease> {
+    match fetch::json(p, &format!("{API}/releases/latest")) {
+        Ok(v) => return parse(&v),
+        Err(e) if matches!(mirror::mode(), mirror::Mode::Direct) => return Err(e),
+        Err(_) => p.jobs.check()?,
+    }
+    for (label, url) in [
+        (
+            "GitHub Raw",
+            "https://raw.githubusercontent.com/gatew064-eng/dst-server-panel/main/install.sh",
+        ),
+        (
+            "jsDelivr",
+            "https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@main/install.sh",
+        ),
+    ] {
+        p.jobs.check()?;
+        p.jobs.stage(format!("读取备用版本信息 · {label}"));
+        if let Ok(offer) = fetch::request(p, url, "text/plain", None, 65536).and_then(|b| index(&b))
+        {
+            return Ok(offer);
+        }
+    }
+    Err("GitHub 和备用版本信息均不可用，当前版本未更改".into())
+}
 pub(super) fn run(p: &Layout, action: &Action) -> Any<String> {
     if !panel_boot::managed() {
         return Err("请先用云端安装命令部署托管版".into());
@@ -65,7 +119,7 @@ pub(super) fn run(p: &Layout, action: &Action) -> Any<String> {
         panel_boot::rollback(&action.text)?
     } else {
         p.jobs.stage("正在检查营火面板最新正式版");
-        let r = parse(&fetch::json(p, &format!("{API}/releases/latest"))?)?;
+        let r = latest(p)?;
         p.jobs.state.lock().unwrap().panel.release = Some(r.clone());
         if !r.newer {
             return Ok(format!("当前 v{VERSION} 已是最新或更高版本"));
@@ -81,17 +135,10 @@ pub(super) fn run(p: &Layout, action: &Action) -> Any<String> {
             r.version,
             r.size as f64 / 1048576.
         ));
-        let data = fetch::request(
-            p,
-            &format!("{API}/releases/assets/{}", r.asset),
-            "application/octet-stream",
-            None,
-            r.size,
-        )?;
+        let url=format!("https://github.com/gatew064-eng/dst-server-panel/releases/download/v{0}/Campfire-{0}-Ubuntu-x86_64.tar.gz",r.version);
+        let api = (r.asset > 0).then(|| format!("{API}/releases/assets/{}", r.asset));
+        let data = mirror::package(p, &url, api, r.size, &r.sha256)?;
         p.jobs.check()?;
-        if data.len() as u64 != r.size || format!("{:x}", Sha256::digest(&data)) != r.sha256 {
-            return Err("运行包大小或 SHA-256 不一致，未更改当前版本".into());
-        }
         p.jobs.stage("校验通过，正在提取面板程序");
         let name = format!("Campfire-{}/bin/dst-console", r.version);
         let files = fetch::extract(&data, &[&name])?;

@@ -399,6 +399,7 @@ pub struct PanelRelease {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct PanelUpdate {
+    pub mirror: String,
     pub managed: bool,
     pub running: String,
     pub previous: String,
