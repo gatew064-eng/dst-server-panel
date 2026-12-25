@@ -14,7 +14,8 @@ address() {
     printf '浏览器地址    https://%s:%s/\n' "$host" "$port"
     printf '管理端口      TCP %s（建议仅允许你的管理端公网 IP）\n' "$port"
     if [[ -f $conf/self-signed ]]; then
-        echo '本机生成的自签名证书。首次访问会有提示，请先比对浏览器证书的 SHA-256 指纹，再输入密钥。'
+        echo '本机生成的自签名证书，浏览器会提示身份未验证。请先核对 SHA-256 指纹。'
+        echo '公网 IP 或域名可用 sudo campfire https 申请受信证书，需要公网 TCP 80。'
     fi
     openssl x509 -in "$conf/panel.crt" -noout -fingerprint -sha256 -enddate
     echo '管理员密钥    sudo campfire key'
@@ -40,6 +41,9 @@ mirror_policy() {
     printf '下载线路已设置为 %s，下一次下载直接生效。\n' "$mirror"
 }
 case ${1:-status} in
+    doctor|repair|https|cert-renew)
+        root_only "$1"
+        exec /usr/local/lib/campfire/network.sh "$@" ;;
     mirror) shift; mirror_policy "$@" ;;
     address|url) address ;;
     key)
@@ -59,6 +63,6 @@ case ${1:-status} in
         ;;
     start|stop|restart) root_only "$1"; systemctl "$1" "$unit" ;;
     logs) root_only logs; journalctl -u "$unit" -n 80 --no-pager ;;
-    help|--help|-h) echo 'campfire status | address | key | mirror [auto|direct|https://...] | version | start | stop | restart | logs' ;;
+    help|--help|-h) echo 'campfire status | doctor | repair | https [import CERT KEY] | address | key | mirror [auto|direct|https://...] | version | start | stop | restart | logs' ;;
     *) echo '未知操作，请运行 campfire help' >&2; exit 2 ;;
 esac

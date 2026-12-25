@@ -1,6 +1,8 @@
 [Unit]
 Description=Campfire DST panel (StarveJIT)
 After=network.target
+StartLimitIntervalSec=90s
+StartLimitBurst=6
 
 [Service]
 Type=exec
@@ -8,12 +10,18 @@ User=campfire
 Group=campfire
 WorkingDirectory=/var/lib/campfire
 Environment=HOME=/var/lib/campfire
+Environment=CAMPFIRE_OWNER_STOP=76
+StandardInput=null
+StandardOutput=journal
+StandardError=journal
 EnvironmentFile=/etc/campfire/panel.env
 ExecStart=/opt/campfire/current/bin/dst-console --panel-run --no-open --data /var/lib/campfire/data --game /var/lib/campfire/data/server --port ${CAMPFIRE_PORT} --https ${CAMPFIRE_HOST} /etc/campfire/panel.crt /etc/campfire/panel.key
 ExecStartPost=/opt/campfire/current/bin/dst-console --panel-confirm
+ExecReload=/bin/kill -HUP $MAINPID
 TimeoutStartSec=32
-Restart=on-failure
-SuccessExitStatus=75
+Restart=always
+RestartPreventExitStatus=76
+SuccessExitStatus=75 76
 RestartForceExitStatus=75
 RestartSec=2
 KillMode=mixed

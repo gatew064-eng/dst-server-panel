@@ -218,6 +218,9 @@ pub fn dialog(s: &Page) -> Markup {
                                 dt{"运行环境"}dd{(&s.summary.location)}dt{"游戏进程"}dd{"Klei 官方 Linux x64 服务端"}
                                 dt{"可用性"}dd{(if s.summary.ready{"启动组件已就绪"}else{&s.summary.availability})}}
                             @if s.summary.lab{(hint("本机虚拟机不连接外网，不能接收远程玩家。Ubuntu 原生版可使用实际服务器和有效令牌。",false))}
+                            @if s.owner()&&s.summary.maintenance.panel.managed{
+                                (hint(if s.summary.maintenance.panel.host_tools{"由 systemd 在后台运行，退出登录不影响房间。在服务器终端运行 sudo campfire doctor 可检查外网访问设置。"}else{"由 systemd 在后台运行，退出登录不影响房间。"},false))
+                            }
                             div.row.between{
                                 (button("logout","","logout","退出登录","",false))
                                 @if s.owner(){(button("exit","","stop","关闭管理服务","quiet",false))}

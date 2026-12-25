@@ -12,15 +12,16 @@ conf=/etc/campfire
 home=/var/lib/campfire
 unit=/etc/systemd/system/campfire.service
 cli=/usr/local/bin/campfire
-host='' port='' cert='' key='' mirror=''
+host='' port='' cert='' key='' mirror='' upgrade=0
 while (( $# )); do
     case "$1" in
+        --upgrade) upgrade=1; shift ;;
         --host) host=${2:?缺少公网 IPv4 或域名}; shift 2 ;;
         --mirror) mirror=${2:?缺少镜像前缀}; shift 2 ;;
         --port) port=${2:?缺少端口}; shift 2 ;;
         --cert) cert=${2:?缺少证书路径}; shift 2 ;;
         --key) key=${2:?缺少私钥路径}; shift 2 ;;
-        *) fail "未知参数 $1。支持 --host 地址 --port 端口 --cert 证书 --key 私钥 --mirror HTTPS前缀。" ;;
+        *) fail "未知参数 $1。支持 --host 地址 --port 端口 --cert 证书 --key 私钥 --mirror HTTPS前缀 --upgrade。" ;;
     esac
 done
 [[ ( -z $cert && -z $key ) || ( -f $cert && -f $key ) ]] || fail '请同时提供可读的证书与私钥文件。'
@@ -28,6 +29,7 @@ command -v flock >/dev/null || fail '请先用 apt 安装 util-linux。'
 exec 9>/run/campfire-install.lock
 flock -n 9 || fail '已有安装过程正在运行。'
 (cd "$src" && sha256sum -c --status SHA256SUMS) || fail '发行包内部校验未通过。'
+if ((upgrade)) && [[ ! -f $conf/managed ]];then fail '未检测到已托管面板。首次安装请移除 --upgrade。';fi
 if [[ ! -f $conf/managed ]]; then
     for f in "$conf" "$root" "$unit" "$cli" "$home"; do
         [[ ! -e $f && ! -L $f ]] || fail "检测到已有路径 $f，请先检查并备份。"
@@ -41,6 +43,7 @@ if [[ -s $conf/panel.env ]]; then
     oldhost=$(sed -n 's/^CAMPFIRE_HOST=//p' "$conf/panel.env")
     oldport=$(sed -n 's/^CAMPFIRE_PORT=//p' "$conf/panel.env")
 fi
+if ((upgrade)) && [[ -n $host || -n $port || -n $cert ]];then fail '--upgrade 沿用原配置。更换地址、证书或端口请单独操作。';fi
 host=${host:-$oldhost}
 port=${port:-${oldport:-17371}}
 [[ $port =~ ^[1-9][0-9]{3,4}$ ]] && (( port >= 1024 && port <= 65535 )) || fail '端口范围为 1024 到 65535。'
@@ -90,22 +93,35 @@ fi
 # Validate HTTPS locally even on hosts without NAT hairpin routing.
 healthy() {
     local result
-    result=$(curl --disable --noproxy '*' --resolve "$host:$port:127.0.0.1" \
+    result=$(curl --disable --noproxy '*' --connect-to "$host:$port:127.0.0.1:$port" \
         --cacert "$conf/panel.crt" --max-time 3 -s -o /dev/null -w '%{http_code}' \
         "https://$host:$port/api/state" || true)
     [[ $result == 401 && -s $home/data/owner.key ]]
 }
+install_tools() {
+    install -d -m 0755 /usr/local/lib/campfire
+    install -m 0755 "$src/deploy/network.sh" /usr/local/lib/campfire/network.sh
+    install -m 0755 "$src/deploy/campfire" "$cli"
+    if [[ -n $mirror ]];then "$cli" mirror "$mirror";fi
+}
+# A web upgrade leaves the root-owned CLI untouched. Refresh it in place
+# when the running program is byte-identical, even if the base slot is old.
+live=0
 if systemctl is-active --quiet campfire.service; then
-    if [[ $host == "$oldhost" && $port == "$oldport" && -z $cert ]] &&
-        cmp -s "$src/bin/dst-console" "$root/current/bin/dst-console" && healthy; then
-        echo '当前版本已经运行，原有房间、密钥和服务保持不变。'
-        if [[ -n $mirror ]];then "$cli" mirror "$mirror";fi
+    pid=$(systemctl show -p MainPID --value campfire.service)
+    if [[ $host == "$oldhost" && $port == "$oldport" && -z $cert && $pid =~ ^[1-9][0-9]*$ ]] &&
+        cmp -s "$src/bin/dst-console" "/proc/$pid/exe" &&
+        { (( ! upgrade )) || cmp -s "$src/deploy/campfire.service" "$unit"; } && healthy; then
+        install_tools
+        systemctl enable campfire.service
+        echo '当前版本已运行，已刷新管理工具并启用自启，保留所有运行中的房间。'
         "$cli" address
         exit 0
     fi
-    fail '现有面板正在运行。请先保存并停服，再运行 sudo campfire stop 后重新安装。'
+    ((upgrade)) || fail '现有面板正在运行，请先保存并停止房间，使用 --upgrade 升级。'
+    live=1
 fi
-if (printf '' >/dev/tcp/127.0.0.1/"$port") 2>/dev/null; then
+if (( ! live )) && (printf '' >/dev/tcp/127.0.0.1/"$port") 2>/dev/null; then
     fail "TCP $port 已被占用。可在安装命令末尾使用 bash -s -- --port 其他端口。"
 fi
 missing=()
@@ -166,6 +182,20 @@ install -m 0755 "$src/bin/dst-console" "$release/bin/dst-console.new"
 mv -fT "$release/bin/dst-console.new" "$release/bin/dst-console"
 install -m 0644 "$src"/licenses/*.txt "$release/licenses/"
 install -m 0644 "$src"/{LICENSE,THIRD_PARTY.md} "$release/"
+# Stop a running service only after validating the downloaded files. Never
+# take an administrator key from argv or send it over an external connection.
+if ((live)); then
+    key_value=$("$cli" key) || fail '无法读取原有管理密钥，未停止服务。'
+    info=$(printf 'X-Camp-Key: %s\n' "$key_value" | curl --disable --noproxy '*' --fail --silent --max-time 6 \
+        --connect-to "$host:$port:127.0.0.1:$port" --cacert "$conf/panel.crt" \
+        --header @- "https://$host:$port/api/state") || fail '不能确认旧版状态，未停止服务。'
+    unset key_value
+    [[ $info == *'"active":[]'* && $info == *'"busy":false'* && $info != *'"busy":true'* ]] \
+        || fail '请先保存并停止全部房间，等待下载结束或取消安装后再升级。'
+    unset info
+    [[ $pid == "$(systemctl show -p MainPID --value campfire.service)" ]] || fail '管理服务已变化，请稍后重试。'
+    systemctl stop campfire.service
+fi
 ln -sfn "$release" "$root/current.new"
 mv -Tf "$root/current.new" "$root/current"
 install -m 0644 "$tmp/panel.crt" "$conf/panel.crt"
@@ -173,10 +203,11 @@ install -m 0640 -o root -g campfire "$tmp/panel.key" "$conf/panel.key"
 if [[ $mode == self ]]; then touch "$conf/self-signed"; else rm -f -- "$conf/self-signed"; fi
 printf 'CAMPFIRE_HOST=%s\nCAMPFIRE_PORT=%s\n' "$host" "$port" >"$tmp/panel.env"
 install -m 0644 "$tmp/panel.env" "$conf/panel.env"
-install -m 0755 "$src/deploy/campfire" "$cli"
-if [[ -n $mirror ]];then "$cli" mirror "$mirror";fi
+install_tools
+if [[ -n $cert || $oldhost != "$host" ]];then rm -f -- "$conf/acme-lineage";fi
 install -m 0644 "$src/deploy/campfire.service" "$unit"
 systemctl daemon-reload
+systemctl reset-failed campfire.service 2>/dev/null || true
 systemctl enable --now campfire.service
 for ((i=0; i<30; i++)); do
     if systemctl is-active --quiet campfire.service && healthy; then
@@ -188,7 +219,8 @@ for ((i=0; i<30; i++)); do
             "$cli" key
         fi
         echo '请在云安全组和已启用的主机防火墙中允许上面的 TCP 端口。若使用 NAT，请核对公网地址与端口映射。'
-        echo '关闭 SSH 后服务会继续运行。登录后在「更新中心」安装游戏专服。'
+        echo '关闭 SSH 或 Workbench 后无需保持登录。异常时可执行 sudo campfire doctor。'
+        echo '登录后在「更新中心」安装或继续下载游戏专服。'
         exit 0
     fi
     sleep 0.5

@@ -134,6 +134,8 @@ pub fn describe(info: &mut PanelUpdate) {
     if !managed() {
         return;
     }
+    info.self_signed = std::path::Path::new("/etc/campfire/self-signed").exists();
+    info.host_tools = std::path::Path::new("/usr/local/lib/campfire/network.sh").is_file();
     match Selection::load() {
         Ok(s) => {
             info.managed = true;

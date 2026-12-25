@@ -745,6 +745,9 @@ fn maintain(op: &str) {
         )
     });
     let mut action = Action::named(op);
+    if op == "install" {
+        action.text = state(|s| s.download_profile.clone());
+    }
     if op == "upgrade" {
         action.text = hash;
     }
@@ -1003,6 +1006,13 @@ pub fn click(act: &str, id: &str) {
         }
         "mod-view" => {
             state(|s| s.mod_compact = id == "list");
+            draw();
+        }
+        "steam-profile"
+            if matches!(id, "auto" | "http1" | "stock")
+                && state(|s| s.owner() && !s.summary.maintenance.busy) =>
+        {
+            state(|s| s.download_profile = id.into());
             draw();
         }
         "maintain" if state(|s| s.owner() && !s.dirty) => {

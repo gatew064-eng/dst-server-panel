@@ -23,6 +23,7 @@ pub(crate) struct Page {
     auth: bool,
     loading: bool,
     panel_switch: bool,
+    download_profile: String,
     summary: Summary,
     room: Room,
     route: String,
@@ -621,6 +622,8 @@ fn poll() {
                             || old.op != job.op
                             || old.busy != job.busy
                             || old.stage != job.stage
+                            || old.steam_progress != job.steam_progress
+                            || old.steam_mode != job.steam_mode
                             || old.cancellable != job.cancellable
                             || old.release != job.release
                             || old.panel != job.panel;
@@ -635,6 +638,8 @@ fn poll() {
                             old.panel = job.panel;
                             old.entries = job.entries;
                             old.failed = job.failed;
+                            old.steam_mode = job.steam_mode;
+                            old.steam_progress = job.steam_progress;
                             old.stage = job.stage;
                         }
                     });

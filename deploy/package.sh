@@ -14,7 +14,7 @@ mkdir -p out "$tmp/$dir"/{bin,deploy,docs,licenses}
 install -m 0755 bin/dst-console "$tmp/$dir/bin/"
 install -m 0755 start.sh "$tmp/$dir/"
 install -m 0644 README.md LICENSE THIRD_PARTY.md "$tmp/$dir/"
-install -m 0755 deploy/{campfire,setup.sh} "$tmp/$dir/deploy/"
+install -m 0755 deploy/{campfire,setup.sh,network.sh} "$tmp/$dir/deploy/"
 install -m 0644 deploy/campfire.service "$tmp/$dir/deploy/"
 install -m 0644 licenses/*.txt "$tmp/$dir/licenses/"
 install -m 0644 docs/*.{md,json,png} "$tmp/$dir/docs/"

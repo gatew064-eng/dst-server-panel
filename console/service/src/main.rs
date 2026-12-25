@@ -51,6 +51,8 @@ struct Server {
     runtime: runtime::Runtime,
     write_lock: Mutex<()>,
     exit: tokio::sync::Notify,
+    #[cfg(target_os = "linux")]
+    requested_stop: AtomicBool,
     shutting_down: AtomicBool,
 }
 fn respond(mime: &'static str, data: &'static [u8]) -> Response {
@@ -172,7 +174,7 @@ async fn shutdown(s: Arc<Server>) {
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM");
     #[cfg(target_os = "linux")]
     tokio::select! {
-        _ = s.exit.notified() => {},
+        _ = s.exit.notified() => {s.requested_stop.store(true,Ordering::SeqCst);},
         _ = s.dir.jobs.restart.notified() => {},
         _ = tokio::signal::ctrl_c() => {},
         _ = term.recv() => {},
@@ -311,6 +313,8 @@ async fn serve() -> Any<()> {
         runtime: Default::default(),
         write_lock: Mutex::new(()),
         exit: Default::default(),
+        #[cfg(target_os = "linux")]
+        requested_stop: AtomicBool::new(false),
         shutting_down: AtomicBool::new(false),
     });
     let app = Router::new()
@@ -344,6 +348,15 @@ async fn serve() -> Any<()> {
     #[cfg(target_os = "linux")]
     if s.dir.jobs.restarting() {
         std::process::exit(75);
+    }
+    // A managed owner stop must remain deliberate, even under Restart=always.
+    // Older units do not advertise this success status and still expect 0.
+    #[cfg(target_os = "linux")]
+    if s.requested_stop.load(Ordering::SeqCst)
+        && panel_boot::managed()
+        && std::env::var("CAMPFIRE_OWNER_STOP").as_deref() == Ok("76")
+    {
+        std::process::exit(76);
     }
     Ok(())
 }

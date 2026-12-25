@@ -11,6 +11,8 @@ use std::{
         Arc, Mutex,
     },
 };
+#[cfg(target_os = "linux")]
+mod download;
 mod fetch;
 mod library;
 #[cfg(unix)]
@@ -130,6 +132,7 @@ impl Jobs {
         s.busy = false;
         s.cancellable = false;
         s.failed = result.is_err();
+        s.steam_progress = None;
         s.stage = result.unwrap_or_else(|e| e);
         if s.stage.len() > 800 {
             s.stage = s.stage.chars().take(200).collect()
@@ -140,6 +143,7 @@ impl Jobs {
         if self.cancelled.load(Ordering::SeqCst) && !s.cancellable {
             return;
         }
+        s.steam_progress = None;
         let msg = msg.into();
         if s.entries.last() != Some(&msg) {
             if s.entries.len() >= 10 {
@@ -282,7 +286,7 @@ impl Layout {
                 Ok(v)
             }
             #[cfg(unix)]
-            "install" => steam::install(self),
+            "install" => steam::install(self, download::Profile::parse(&action.text)?),
             #[cfg(unix)]
             "mods" => {
                 if let Some(room) = _room {

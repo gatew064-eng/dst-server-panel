@@ -27,10 +27,10 @@
 curl -fsSL https://github.com/gatew064-eng/dst-server-panel/releases/latest/download/install.sh | bash
 ```
 
-**镜像加速**　访问 GitHub 困难时，改用这条命令安装 v1.4.1。
+**镜像加速**　访问 GitHub 困难时，改用这条命令安装 v1.4.2。
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v1.4.1/install.sh | bash -s -- --mirror https://gh-proxy.com
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v1.4.2/install.sh | bash -s -- --mirror https://gh-proxy.com
 ```
 
 两条命令任选其一。加速版通过 jsDelivr 获取脚本，优先从 gh-proxy.com 下载运行包。安装器会核对文件大小和 SHA-256。只使用你信任的脚本来源。
@@ -42,11 +42,19 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v1.4.1/inst
 | 步骤 | 操作 |
 | --- | --- |
 | **01　登录面板** | 安装结束后，终端会显示 HTTPS 地址、证书指纹和管理员密钥。建议只向自己的公网 IP 放行 TCP `17371`。打开地址，核对自签名证书指纹后登录。 |
-| **02　安装专服** | 打开「更新中心 → 饥荒联机版专用服务器」，点击「一键安装」。面板通过 SteamCMD 获取官方专服。建议为游戏、模组和备份预留至少 10 GiB 磁盘空间。 |
+| **02　安装专服** | 打开「更新中心 → 饥荒联机版专用服务器」，点击「一键安装」。SteamCMD 默认使用多源加速，线路不稳定可选择「兼容模式」。建议为游戏、模组和备份预留至少 10 GiB 磁盘空间。 |
 | **03　开放房间** | 在「房间设置 → 网络与权限」填入 [Klei 服务器令牌](https://accounts.klei.com/account/game/servers?game=DontStarveTogether)，关闭「离线模式」。公开房间还需关闭「仅局域网」。按实际设置放行游戏 UDP 端口，首个房间默认地面 `11015`、洞穴 `11016`。 |
 | **04　启动世界** | 在「StarveJIT 引擎」确认已选择 StarveJIT 并保存，回到「运行概览」点击「启动房间」。朋友在游戏内加入房间，管理员密钥只留给服主。 |
 
 忘了地址或密钥，可以在服务器终端运行 `sudo campfire address` 或 `sudo campfire key`。使用弹性 IP、NAT 或自有域名时，请看[地址与证书设置](docs/CONNECT.md)。
+
+### 在云服务器上使用
+
+| 常见情况 | 建议操作 |
+| --- | --- |
+| 下载专服慢 | 在「更新中心」选「多源加速」。下载、校验和写盘各有进度，观察「下载专服」阶段的速率。[查看下载设置](docs/steam-download.png) |
+| 浏览器提示不安全 | 默认是自签名证书。公网 IPv4 或域名可运行 `sudo campfire https` 申请受信证书。先阅读[证书条件](docs/CONNECT.md)。 |
+| 关闭远程终端后打不开 | 运行 `sudo campfire doctor` 检查服务、监听端口和本机 HTTPS。若服务已停止或未自启，可运行 `sudo campfire repair`。 |
 
 ## 联机与兼容性
 
@@ -98,7 +106,13 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v1.4.1/inst
 
 **v1.4.0 及以上托管版**　保存世界并停止所有房间，在「更新中心 → 营火管理面板」点击「一键更新」。网页会自动重连。如果新版无法通过原密钥登录、房间读取和版本检查，服务会自动回退。成功后也可以在同一位置恢复上个面板版本。
 
-**v1.3.0 或旧面板无法连接 GitHub**　先备份、保存并停止所有房间，执行 `sudo campfire stop`，再选用上面的安装命令。使用原地址和密钥登录。手动运行 `./start.sh` 的用户请先阅读[迁移说明](docs/CONNECT.md)。
+**需要新版终端工具或旧面板无法访问 GitHub**　网页更新仅替换程序。要一并安装 v1.4.2 的证书、诊断和服务管理工具，先保存、备份并停止全部房间，等待下载结束或取消任务，再在已托管的服务器上执行下面一条命令。
+
+```bash
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v1.4.2/install.sh | bash -s -- --mirror https://gh-proxy.com --upgrade
+```
+
+使用原地址和密钥登录。手动运行 `./start.sh` 的用户请先阅读[迁移说明](docs/CONNECT.md)。
 
 面板更新保留存档、模组及参数、房间配置、备份、密钥和证书。游戏专服、模组和引擎分别更新。[更新与回退指南](docs/UPDATES.md)
 

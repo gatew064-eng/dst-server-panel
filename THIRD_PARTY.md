@@ -51,3 +51,7 @@
 ## 公开下载线路
 
 面板默认从 GitHub 获取发行信息。使用镜像时，安装脚本或备用版本信息可由 [jsDelivr](https://www.jsdelivr.com/) 分发，公开运行包可经 [gh-proxy.com](https://gh-proxy.com/) 和 [ghproxy.net](https://ghproxy.net/) 下载。第三方服务的可用性和缓存时效由各自运营者决定。服务器管理员可指定 HTTPS 前缀或选择仅使用 GitHub，详见[部署说明](docs/CONNECT.md)。
+
+## 可选公网证书
+
+`sudo campfire https` 调用主机上的 [Certbot](https://certbot.eff.org/) 使用 [Let’s Encrypt](https://letsencrypt.org/) 签发证书。Certbot 不打包进营火。仅在管理员选择此功能后使用，依赖签发机构的地址验证、公信证书透明度记录和续期服务。也可以导入已有的受信证书。

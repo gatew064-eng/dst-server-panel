@@ -39,10 +39,10 @@ fn tail(f: &Path) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 #[derive(Debug)]
-pub(super) struct SteamRetry;
+pub(super) struct SteamRetry(pub &'static str);
 impl std::fmt::Display for SteamRetry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("SteamCMD 返回 8，稍后可继续安装；请检查 Steam 网络和磁盘")
+        write!(f, "{}，请检查 Steam 网络和磁盘后继续安装", self.0)
     }
 }
 impl std::error::Error for SteamRetry {}
@@ -80,6 +80,8 @@ pub(super) fn run(
     let mut child = cmd.spawn().map_err(|e| format!("{name} 启动失败 · {e}"))?;
     let start = Instant::now();
     let mut report = 0;
+    #[cfg(target_os = "linux")]
+    let mut download = super::download::Progress::default();
     loop {
         if let Some(rc) = child.try_wait()? {
             jobs.check()?;
@@ -100,7 +102,7 @@ pub(super) fn run(
                         && !output.contains("Disk write failure")
                         && !output.contains("Permission denied") =>
                 {
-                    return Err(SteamRetry.into())
+                    return Err(SteamRetry("SteamCMD 返回 8").into())
                 }
                 ("SteamCMD", _) => "检查 Steam 连接、32 位依赖或剩余空间，可继续安装",
                 _ => "请检查网络、磁盘与安装权限",
@@ -143,13 +145,37 @@ pub(super) fn run(
                     jobs.stage(format!("正在下载工坊条目 {id}"));
                 }
             }
+            #[cfg(target_os = "linux")]
+            if name == "SteamCMD" && download.report(jobs, &info, elapsed) {
+                jobs.check()?;
+                // SteamCMD and any helper share this private process group.
+                // Give Steam time to flush its manifest before the sole retry.
+                let group = -(child.id() as i32);
+                unsafe {
+                    libc::kill(group, libc::SIGTERM);
+                }
+                let deadline = Instant::now() + Duration::from_secs(8);
+                while child.try_wait()?.is_none() && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(150));
+                }
+                if child.try_wait()?.is_none() {
+                    unsafe {
+                        libc::kill(group, libc::SIGKILL);
+                    }
+                }
+                let _ = child.wait();
+                jobs.check()?;
+                return Err(SteamRetry("专服下载连续 3 分钟无进度").into());
+            }
             if let Some(p) = info
                 .rsplit_once("progress: ")
                 .and_then(|(_, s)| s.split_whitespace().next())
                 .and_then(|s| s.parse::<f32>().ok())
                 .filter(|v| (0.0..=100.0).contains(v))
             {
-                jobs.stage(format!("SteamCMD · 当前阶段 {p:.1}%"));
+                if name == "创意工坊" {
+                    jobs.stage(format!("SteamCMD · 当前阶段 {p:.1}%"));
+                }
             }
         }
         std::thread::sleep(Duration::from_millis(if name == "curl" { 60 } else { 350 }));

@@ -1,5 +1,5 @@
 //! Anonymous App 343050 install, as the owner of the data directory only.
-use super::{fetch, storage, Any, Layout, Scratch};
+use super::{download::Profile, fetch, storage, Any, Layout, Scratch};
 use crate::catalog;
 use std::{
     fs,
@@ -126,7 +126,7 @@ fn executable_hash(p: &Path) -> Option<String> {
 fn progress_log(s: &str) -> bool {
     s.contains("Success! App '343050'") || s.contains("Success! App 343050")
 }
-pub(super) fn install(p: &Layout) -> Any<String> {
+pub(super) fn install(p: &Layout, profile: Profile) -> Any<String> {
     prereqs(p)?;
     let marker = p.root.join("steam-installing");
     let resume = fs::read(&marker).ok();
@@ -159,24 +159,34 @@ pub(super) fn install(p: &Layout) -> Any<String> {
     let scratch = Scratch::new(&p.root.join("downloads"))?;
     let home = p.root.join("steam-home");
     fs::create_dir_all(&home)?;
-    let mut cmd = Command::new(&cmd_path);
-    cmd.current_dir(&scratch.0)
-        .env("HOME", &home)
-        .env_remove("DEBUGGER")
-        .args([
-            "+@ShutdownOnFailedCommand",
-            "1",
-            "+@NoPromptForPassword",
-            "1",
-            "+force_install_dir",
-        ])
-        .arg(&real)
-        .args(["+login", "anonymous", "+app_update", APP]);
-    // Validate a fresh installation. On updates, preserve operator-edited files.
-    if fresh {
-        cmd.arg("validate");
-    }
-    cmd.arg("+quit");
+    let run = |mode: Profile| {
+        p.jobs.state.lock().unwrap().steam_mode = mode.label().to_owned();
+        let mut cmd = Command::new(&cmd_path);
+        cmd.current_dir(&scratch.0)
+            .env("HOME", &home)
+            .env_remove("DEBUGGER")
+            .args([
+                "+@ShutdownOnFailedCommand",
+                "1",
+                "+@NoPromptForPassword",
+                "1",
+            ]);
+        mode.apply(&mut cmd);
+        cmd.arg("+force_install_dir")
+            .arg(&real)
+            .args(["+login", "anonymous", "+app_update", APP]);
+        if fresh {
+            cmd.arg("validate");
+        }
+        cmd.arg("+quit");
+        fetch::run(
+            &p.jobs,
+            &mut cmd,
+            &scratch.0.join("steam.log"),
+            43200,
+            "SteamCMD",
+        )
+    };
     p.jobs.stage(if fresh {
         "匿名安装官方专服 · App 343050"
     } else {
@@ -190,22 +200,24 @@ pub(super) fn install(p: &Layout) -> Any<String> {
         None
     };
     storage::store(&marker, p.game.as_os_str().as_bytes())?;
-    let log = scratch.0.join("steam.log");
-    let mut result = fetch::run(&p.jobs, &mut cmd, &log, 5400, "SteamCMD");
-    // On a transient login/bootstrap failure SteamCMD can exit with 8. Retry
-    // once using the same install path. Never delete or reset a partial download.
-    if result
+    let mut result = run(profile);
+    if let Some(err) = result
         .as_ref()
-        .is_err_and(|err| err.downcast_ref::<fetch::SteamRetry>().is_some())
+        .err()
+        .and_then(|err| err.downcast_ref::<fetch::SteamRetry>())
     {
-        p.jobs
-            .stage("SteamCMD 返回 8，保留当前进度，3 秒后自动重试一次");
+        let next = profile.retry();
+        p.jobs.stage(format!(
+            "{}，保留进度，3 秒后用{}重试一次",
+            err.0,
+            next.label()
+        ));
         for _ in 0..12 {
             p.jobs.check()?;
             std::thread::sleep(std::time::Duration::from_millis(250));
         }
         p.jobs.check()?;
-        result = fetch::run(&p.jobs, &mut cmd, &log, 5400, "SteamCMD");
+        result = run(next);
     }
     if !result.as_ref().is_ok_and(|out| progress_log(out)) || !complete(p) {
         let reason = result

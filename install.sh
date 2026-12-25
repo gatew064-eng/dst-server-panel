@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Campfire for Ubuntu x86_64. SHA-256 is pinned to this exact tagged release.
-# campfire-release-v1 1.4.1 5718654 d9459009a669b3e96f37a71293a57588eedee8b0d5a89c7da84d42850936097f
+# campfire-release-v1 1.4.2 5874062 4d0a8e5c2b654d0644017d1d7e70935d0d796cb1839d090055dc51fdb8382494
 # The last line starts the installer. An interrupted download cannot run a partial function.
 set -euo pipefail
 install_campfire() (
     set -euo pipefail
     export PATH=/usr/sbin:/usr/bin:/sbin:/bin
     umask 077
-    local version='1.4.1' sha='d9459009a669b3e96f37a71293a57588eedee8b0d5a89c7da84d42850936097f' bytes='5718654'
+    local version='1.4.2' sha='4d0a8e5c2b654d0644017d1d7e70935d0d796cb1839d090055dc51fdb8382494' bytes='5874062'
     local repo='gatew064-eng/dst-server-panel'
     local file="Campfire-$version-Ubuntu-x86_64.tar.gz"
     local url="https://github.com/$repo/releases/download/v$version/$file"
@@ -32,6 +32,7 @@ install_campfire() (
     while (( $# )); do
         case "$1" in
             --mirror) mirror=${2:?缺少镜像前缀}; option=1; shift 2 ;;
+            --upgrade) forwarded+=(--upgrade);shift ;;
             --archive) archive=${2:?缺少本地安装包路径}; shift 2 ;;
             --host|--port|--cert|--key) forwarded+=("$1" "${2:?缺少参数}"); shift 2 ;;
             *) echo "未知安装参数 $1" >&2; exit 2 ;;

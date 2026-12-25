@@ -28,6 +28,8 @@ use tokio_rustls::{
 
 pub(super) struct Config {
     host: String,
+    cert: PathBuf,
+    key: PathBuf,
     acceptor: TlsAcceptor,
 }
 impl Config {
@@ -46,6 +48,15 @@ impl Config {
         {
             return Err("HTTPS 需要 IPv4 地址或域名，不带协议、路径或端口".into());
         }
+        let acceptor = Self::load(&cert, &key)?;
+        Ok(Self {
+            host,
+            cert,
+            key,
+            acceptor,
+        })
+    }
+    fn load(cert: &std::path::Path, key: &std::path::Path) -> Any<TlsAcceptor> {
         let chain = CertificateDer::pem_file_iter(cert)?.collect::<Result<Vec<_>, _>>()?;
         let key = PrivateKeyDer::from_pem_file(key)?;
         let mut cfg = ServerConfig::builder_with_provider(Arc::new(
@@ -55,10 +66,7 @@ impl Config {
         .with_no_client_auth()
         .with_single_cert(chain, key)?;
         cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
-        Ok(Self {
-            host,
-            acceptor: TlsAcceptor::from(Arc::new(cfg)),
-        })
+        Ok(TlsAcceptor::from(Arc::new(cfg)))
     }
 }
 async fn protect(
@@ -71,7 +79,7 @@ async fn protect(
 pub(super) async fn serve(
     listener: TcpListener,
     app: Router,
-    tls: Config,
+    mut tls: Config,
     server: Arc<Server>,
 ) -> Any<()> {
     let authority: Arc<str> = format!("{}:{}", tls.host, listener.local_addr()?.port()).into();
@@ -80,6 +88,9 @@ pub(super) async fn serve(
         (authority, server.clone()),
         protect,
     ));
+    // The root-owned deployment hook publishes a verified pair, then signals
+    // the main process only. Open connections and game children keep running.
+    let mut reload = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
     let mut connections = JoinSet::new();
     let quit = shutdown(server);
     tokio::pin!(quit);
@@ -89,6 +100,12 @@ pub(super) async fn serve(
         tokio::select! {
             biased;
             _=&mut quit => break,
+            Some(())=reload.recv() => {
+                match Config::load(&tls.cert,&tls.key) {
+                    Ok(updated)=>{ tls.acceptor=updated; println!("营火 · 已重新加载 HTTPS 证书"); }
+                    Err(e)=>eprintln!("营火 · 证书更新失败，继续使用当前证书 · {e}"),
+                }
+            },
             Some(_)=connections.join_next(), if !connections.is_empty() => {},
             accepted=listener.accept(), if connections.len()<48 => {
                 let Ok((stream,_))=accepted else { sleep(Duration::from_millis(150)).await; continue };

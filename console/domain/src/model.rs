@@ -400,6 +400,8 @@ pub struct PanelRelease {
 #[serde(default)]
 pub struct PanelUpdate {
     pub mirror: String,
+    pub self_signed: bool,
+    pub host_tools: bool,
     pub managed: bool,
     pub running: String,
     pub previous: String,
@@ -410,8 +412,19 @@ pub struct PanelUpdate {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
+pub struct SteamProgress {
+    pub phase: String,
+    pub done: u64,
+    pub total: u64,
+    pub rate: u64,
+    pub idle: u64,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct Maintenance {
     pub panel: PanelUpdate,
+    pub steam_progress: Option<SteamProgress>,
+    pub steam_mode: String,
     pub busy: bool,
     pub op: String,
     pub room: u32,

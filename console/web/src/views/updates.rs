@@ -21,6 +21,48 @@ fn item(
         }
     }
 }
+fn steam_controls(s: &Page) -> Markup {
+    let job = &s.summary.maintenance;
+    let current = if s.download_profile.is_empty() {
+        "auto"
+    } else {
+        &s.download_profile
+    };
+    html! {
+        @if job.busy && job.op=="install" {
+            div.up-result.steam-download {
+                div.row.between {strong{(&job.stage)} span{(&job.steam_mode)}}
+                @if let Some(p)=&job.steam_progress {
+                    progress max=(p.total) value=(p.done) aria-label=(&p.phase) {}
+                    div.row.between {
+                        span{(format!("{:.1} / {:.1} MiB",p.done as f64/1048576.,p.total as f64/1048576.))}
+                        @if p.idle >= 16 {
+                            span{(format!("已 {} 秒无进度，满 3 分钟将结束本次尝试",p.idle))}
+                        } @else if p.rate>0 {
+                            span{(format!("进度速率 {:.2} MiB/s · 预计还需 {} 分钟",p.rate as f64/1048576.,p.total.saturating_sub(p.done).div_ceil(p.rate).div_ceil(60).max(1)))}
+                        }
+                    }
+                    @if p.phase=="下载专服" {p{"速率按 Steam 已处理字节估算，可能包含解压数据。关闭网页后下载继续。"}}
+                    @else{p{"这一步主要使用本机磁盘。请等待完成。"}}
+                }
+            }
+        } @else {
+            div.up-fine.steam-select {
+                span{"专服下载"}
+                div.steam-presets role="group" aria-label="SteamCMD 下载方式" {
+                    @for (id,label) in [("auto","多源加速"),("http1","兼容模式"),("stock","Steam 默认")] {
+                        button type="button" data-act="steam-profile" data-id=(id) aria-pressed=(if current==id{"true"}else{"false"}) disabled[job.busy||s.busy]{(label)}
+                    }
+                }
+                p{(match current {
+                    "http1"=>"优先使用 HTTP/1.1 下载，适合多源模式频繁停顿的线路。",
+                    "stock"=>"使用 SteamCMD 的原始连接设置，适合对比或回退。",
+                    _=>"尝试更多 Steam 官方下载源，下载卡住时切换兼容模式重试一次。"
+                })}
+            }
+        }
+    }
+}
 pub(super) fn center(s: &Page) -> Markup {
     let j = &s.summary.maintenance;
     let cloud = &j.panel;
@@ -88,6 +130,13 @@ pub(super) fn center(s: &Page) -> Markup {
                             }
                             a.shop-link href="https://github.com/gatew064-eng/dst-server-panel/releases/latest" target="_blank" rel="noopener noreferrer"{"发布说明"(icon("out"))}
                         }
+                        @if cloud.managed && cloud.self_signed {
+                            div.up-fine.camp-tls {
+                                span{"当前为自签名证书，浏览器会提示身份未验证。"}
+                                @if cloud.host_tools {code{"sudo campfire https"}}
+                                a.shop-link href="https://github.com/gatew064-eng/dst-server-panel/blob/main/docs/CONNECT.md#公网证书" target="_blank" rel="noopener noreferrer"{(if cloud.host_tools{"证书说明"}else{"安装证书工具"})(icon("out"))}
+                            }
+                        }
                         @if let Some(r)=&cloud.release {
                             @if r.newer { div.up-result{
                                 div{strong{"可更新至 v"(&r.version)}
@@ -125,6 +174,7 @@ pub(super) fn center(s: &Page) -> Markup {
                             span{(if j.steam_ready{"SteamCMD 已就绪"}else{"安装时自动准备 SteamCMD"})}
                             code{(&j.server_dir)}
                         }
+                        (steam_controls(s))
                         @if !j.steam_hint.is_empty(){
                             div.up-warning{(&j.steam_hint)@if j.steam_hint.contains("Ubuntu"){
                                 code{"sudo apt-get update && sudo apt-get install -y ca-certificates curl libc6-i386 lib32gcc-s1 lib32stdc++6"}
