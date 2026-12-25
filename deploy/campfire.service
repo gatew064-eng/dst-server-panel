@@ -9,9 +9,13 @@ Group=campfire
 WorkingDirectory=/var/lib/campfire
 Environment=HOME=/var/lib/campfire
 EnvironmentFile=/etc/campfire/panel.env
-ExecStart=/opt/campfire/current/bin/dst-console --no-open --data /var/lib/campfire/data --game /var/lib/campfire/data/server --port ${CAMPFIRE_PORT} --https ${CAMPFIRE_HOST} /etc/campfire/panel.crt /etc/campfire/panel.key
+ExecStart=/opt/campfire/current/bin/dst-console --panel-run --no-open --data /var/lib/campfire/data --game /var/lib/campfire/data/server --port ${CAMPFIRE_PORT} --https ${CAMPFIRE_HOST} /etc/campfire/panel.crt /etc/campfire/panel.key
+ExecStartPost=/opt/campfire/current/bin/dst-console --panel-confirm
+TimeoutStartSec=32
 Restart=on-failure
-RestartSec=5
+SuccessExitStatus=75
+RestartForceExitStatus=75
+RestartSec=2
 KillMode=mixed
 TimeoutStopSec=120
 UMask=0077

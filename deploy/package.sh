@@ -6,10 +6,6 @@ cd -- "$(dirname -- "$0")/.."
 version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' console/Cargo.toml)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && -x bin/dst-console ]]
 [[ $(bin/dst-console --version) == "Campfire $version "* ]]
-grep -Fq "/$version-" deploy/setup.sh || {
-    echo '请核对 deploy/setup.sh 与 Cargo.toml 的版本。' >&2
-    exit 1
-}
 dir="Campfire-$version"
 file="$dir-Ubuntu-x86_64.tar.gz"
 tmp=$(mktemp -d)
@@ -23,7 +19,7 @@ install -m 0644 deploy/campfire.service "$tmp/$dir/deploy/"
 install -m 0644 licenses/*.txt "$tmp/$dir/licenses/"
 install -m 0644 docs/*.{md,json,png} "$tmp/$dir/docs/"
 (cd "$tmp/$dir" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum >SHA256SUMS)
-tar -C "$tmp" --owner=0 --group=0 --numeric-owner --sort=name -czf "out/$file" "$dir"
+tar -C "$tmp" --format=ustar --owner=0 --group=0 --numeric-owner --sort=name -czf "out/$file" "$dir"
 (cd out && sha256sum "$file" >"$file.sha256")
 sha=$(cut -c1-64 "out/$file.sha256")
 sed -E "s/^(    local version=)'[^']+' sha='[[:xdigit:]]{64}'/\\1'$version' sha='$sha'/" install.sh >out/install.sh

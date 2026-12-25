@@ -171,7 +171,7 @@ pub(super) fn request(
         "--max-filesize",
         &limit.to_string(),
         "--user-agent",
-        "Campfire-DST/1.2",
+        concat!("Campfire-DST/", env!("CARGO_PKG_VERSION")),
         "-H",
         &format!("Accept: {accept}"),
         "--output",

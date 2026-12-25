@@ -74,6 +74,12 @@ async fn write<T: Serialize + Send + 'static>(
         if s.shutting_down.load(Ordering::SeqCst) {
             return Err("管理台正在关闭".into());
         }
+        #[cfg(target_os = "linux")]
+        if s.dir.jobs.panel_busy()
+            || (crate::panel_boot::managed() && crate::panel_boot::in_trial()?)
+        {
+            return Err("管理面板正在切换版本，请稍后重试".into());
+        }
         f(&s)
     })
     .await
@@ -403,8 +409,11 @@ async fn maintain(
     Json(a): Json<Action>,
 ) -> Http {
     owner(&s, &h)?;
+    if a.op == "cancel" {
+        return data(s.dir.submit(id, a));
+    }
     write(s, move |s| {
-        if a.op != "cancel" && !s.runtime.active().is_empty() {
+        if a.op != "panel-check" && !s.runtime.active().is_empty() {
             return Err("请先停止全部房间，再执行维护".into());
         }
         s.dir.submit(id, a)
@@ -413,6 +422,14 @@ async fn maintain(
 }
 async fn exit(State(s): State<App>, h: HeaderMap) -> Http {
     owner(&s, &h)?;
+    let _lock = s.write_lock.lock().unwrap();
+    if s.dir.jobs.panel_busy() {
+        return Err(bad("请等待面板更新结束"));
+    }
+    #[cfg(target_os = "linux")]
+    if crate::panel_boot::managed() && crate::panel_boot::in_trial().map_err(bad)? {
+        return Err(bad("正在验证管理服务"));
+    }
     s.shutting_down.store(true, Ordering::SeqCst);
     s.exit.notify_one();
     data(Ok(json!({"ok":true})))

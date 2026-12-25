@@ -2,6 +2,8 @@ use super::settings::{input, select};
 use super::*;
 fn confirm(key: &str) -> (&'static str, &'static str, &'static str) {
     match key{
+        "panel-update"=>("更新营火管理面板","从项目的 GitHub 正式版下载并校验程序。只重启管理面板，存档、模组、房间配置和密钥保持不变。页面会自动重连，启动失败将恢复原版。","确认更新"),
+        "panel-rollback"=>("恢复上一版面板","仅切换管理程序，保留现在的世界和设置。切换后页面会自动重连。","恢复版本"),
         "install"=>("更新官方专服","SteamCMD 将更新选定目录中的官方文件。更新后如暂不兼容 StarveJIT，可切回原版。已保存的房间和存档仍在数据目录中。","更新专服"),
         "upgrade"=>("安装 StarveJIT 正式版","核对下载摘要和当前游戏程序后切换。原版本会保留用于回退。","下载并安装"),
         "rollback"=>("恢复上一个引擎","仅在上一个版本仍支持当前专服时切换，保留房间和存档。","恢复版本"),

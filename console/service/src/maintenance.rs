@@ -14,6 +14,8 @@ use std::{
 mod fetch;
 mod library;
 pub(crate) use library::search;
+#[cfg(target_os = "linux")]
+mod panel;
 mod releases;
 #[cfg(target_os = "linux")]
 mod steam;
@@ -25,6 +27,9 @@ pub struct Jobs {
     cancelled: AtomicBool,
     closing: AtomicBool,
     rooms: AtomicUsize,
+    #[cfg(target_os = "linux")]
+    pub(crate) restart: tokio::sync::Notify,
+    restarting: AtomicBool,
 }
 pub(crate) struct Lease(Arc<Jobs>);
 impl Drop for Lease {
@@ -48,7 +53,27 @@ impl Jobs {
         self.state.lock().unwrap().busy
     }
     pub fn status(&self) -> Maintenance {
-        self.state.lock().unwrap().clone()
+        let mut state = self.state.lock().unwrap().clone();
+        #[cfg(target_os = "linux")]
+        crate::panel_boot::describe(&mut state.panel);
+        #[cfg(not(target_os = "linux"))]
+        {
+            state.panel.running = env!("CARGO_PKG_VERSION").into();
+        }
+        state
+    }
+    pub fn restarting(&self) -> bool {
+        self.restarting.load(Ordering::SeqCst)
+    }
+    pub fn panel_busy(&self) -> bool {
+        let s = self.state.lock().unwrap();
+        self.restarting() || s.busy && matches!(s.op.as_str(), "panel-update" | "panel-rollback")
+    }
+    #[cfg(target_os = "linux")]
+    fn request_restart(&self) {
+        self.restarting.store(true, Ordering::SeqCst);
+        self.closing.store(true, Ordering::SeqCst);
+        self.restart.notify_one();
     }
     pub fn stop_all(&self) {
         self.closing.store(true, Ordering::SeqCst);
@@ -70,7 +95,7 @@ impl Jobs {
             return Err("已有任务正在执行".into());
         }
         let live = self.rooms.load(Ordering::SeqCst);
-        if live > usize::from(op == "auto") {
+        if op != "panel-check" && live > usize::from(op == "auto") {
             return Err("请先停止全部房间，再维护共用文件".into());
         }
         self.cancelled.store(false, Ordering::SeqCst);
@@ -79,7 +104,12 @@ impl Jobs {
         } else {
             s.release.take()
         };
+        let mut panel = std::mem::take(&mut s.panel);
+        if op == "panel-check" {
+            panel.release = None;
+        }
         *s = Maintenance {
+            panel,
             op: op.into(),
             busy: true,
             cancellable: true,
@@ -182,7 +212,15 @@ impl Layout {
         }
         if !matches!(
             op,
-            "install" | "mods" | "details" | "check" | "upgrade" | "rollback"
+            "install"
+                | "mods"
+                | "details"
+                | "check"
+                | "upgrade"
+                | "rollback"
+                | "panel-check"
+                | "panel-update"
+                | "panel-rollback"
         ) {
             return Err("未知维护操作".into());
         }
@@ -225,6 +263,8 @@ impl Layout {
     fn run_maintenance(&self, _room: Option<Room>, action: Action) -> Any<String> {
         self.jobs.check()?;
         match action.op.as_str() {
+            #[cfg(target_os = "linux")]
+            "panel-check" | "panel-update" | "panel-rollback" => panel::run(self, &action),
             "check" => releases::check(self),
             "details" => library::refresh(self, &_room.ok_or("无房间")?),
             #[cfg(unix)]

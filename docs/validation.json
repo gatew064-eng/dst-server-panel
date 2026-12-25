@@ -1,33 +1,22 @@
 {
   "product": "Campfire",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "date": "2026-12-25",
   "platform": "Ubuntu 24.04.3 x86_64, systemd 255, local QEMU guest",
   "vcpu": 2,
   "ram_mib": 4096,
-  "service": {
-    "enabled": true,
-    "user": "campfire",
-    "root_install": true,
-    "sudo_install": true,
-    "verified_package": true,
-    "prerequisites_preinstalled": true,
-    "idempotent_pid_and_key": true,
-    "restart_login": true
-  },
-  "panel": {
-    "https": true,
-    "ui": "Chrome, certificate public key pinned in test",
-    "login": true,
-    "sidebar_entries": 11,
-    "initial_view": "Update Center",
-    "authenticated": 200,
-    "anonymous": 401,
-    "invalid_host": 403,
-    "cross_origin": 403,
-    "null_origin": 403
-  },
-  "source": "local archive",
-  "public_cloud_tested": false,
+  "terminal_migration": "1.3.0 to 1.4.0",
+  "update_fixture": "isolated HTTPS, test-only predecessor 1.3.99",
+  "negative_trial": "mismatched running version caused automatic recovery",
+  "browser": "Chrome, update via UI and automatic reconnect with original login",
+  "expected_version": "1.4.0",
+  "previous_visible": true,
+  "files_checked": 24,
+  "hashes_preserved_after": [
+    "migration",
+    "failed trial",
+    "browser upgrade"
+  ],
+  "public_future_release_tested": false,
   "game_benchmark": false
 }

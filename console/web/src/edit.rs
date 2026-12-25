@@ -748,8 +748,36 @@ fn maintain(op: &str) {
     if op == "upgrade" {
         action.text = hash;
     }
+    let switching = matches!(op, "panel-update" | "panel-rollback");
+    if switching {
+        action.text = state(|s| {
+            let panel = &s.summary.maintenance.panel;
+            if op == "panel-rollback" {
+                panel.previous.clone()
+            } else {
+                panel
+                    .release
+                    .as_ref()
+                    .map(|r| r.sha256.clone())
+                    .unwrap_or_default()
+            }
+        });
+    }
     task(async move {
-        let _: Maintenance = send(&format!("maintenance/{room}"), &action).await?;
+        let current: Maintenance = send(&format!("maintenance/{room}"), &action).await?;
+        if switching {
+            remember("camp-return", "updates");
+            state(|s| {
+                s.panel_switch = true;
+                s.route = "updates".into();
+                s.summary.maintenance.busy = current.busy;
+                s.summary.maintenance.stage = current.stage;
+                s.summary.maintenance.op = current.op;
+                s.summary.maintenance.panel = current.panel;
+                s.summary.maintenance.cancellable = current.cancellable;
+            });
+            return Ok(String::new());
+        }
         reload(
             room,
             if action.op == "details" {
@@ -826,7 +854,8 @@ fn handle_submit() {
                 action
             });
             match action.as_str() {
-                "install" | "upgrade" | "rollback" | "cancel" => maintain(&action),
+                "install" | "upgrade" | "rollback" | "cancel" | "panel-update"
+                | "panel-rollback" => maintain(&action),
                 "repair-bundled" => click("repair-confirmed", ""),
                 "remove-mod" | "remove-member" | "preset-reset" => {
                     state(|s| {
@@ -896,6 +925,12 @@ fn handle_submit() {
 }
 pub fn click(act: &str, id: &str) {
     if state(|s| s.busy) && act != "dismiss" {
+        return;
+    }
+    if state(|s| s.panel_switch)
+        && !matches!(act, "dismiss" | "close" | "submit" | "logout")
+        && !(act == "maintain" && id == "cancel")
+    {
         return;
     }
     let (current, dirty) = state(|s| (s.room.id, s.dirty));
@@ -971,8 +1006,10 @@ pub fn click(act: &str, id: &str) {
             draw();
         }
         "maintain" if state(|s| s.owner() && !s.dirty) => {
-            if matches!(id, "upgrade" | "rollback" | "cancel")
-                || (id == "install" && state(|s| s.summary.ready))
+            if matches!(
+                id,
+                "upgrade" | "rollback" | "cancel" | "panel-update" | "panel-rollback"
+            ) || (id == "install" && state(|s| s.summary.ready))
             {
                 confirm(id, "")
             } else {

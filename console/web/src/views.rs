@@ -148,7 +148,7 @@ fn page_title(s: &Page) -> Markup {
                 }@else{
                     h1{(header)}
                     @if s.route=="rooms"{p{(s.summary.rooms.len())" 个房间 · "(s.summary.active.len())" 个运行中"}}
-                    @else if s.route=="updates"{p{"管理专服、StarveJIT 和创意工坊模组"}}
+                    @else if s.route=="updates"{p{"管理面板、专服、StarveJIT 和创意工坊模组"}}
                     @else if s.route=="access"{p{"管理此控制台的访问密钥与房间权限"}}
                     @else if s.creating{p{"创建后会为房间分配独立目录"}}
                     @else{p{(&r.name)" · Cluster_"(r.id)}}
@@ -257,7 +257,7 @@ pub fn page(s: &Page) -> Markup {
                     (top(s))
                     main.content{
                         (page_title(s))
-                        @if s.unavailable{(hint("暂时无法连接管理服务，当前显示上次读取的状态。",true))}
+                        @if s.unavailable&&!s.panel_switch{(hint("暂时无法连接管理服务，当前显示上次读取的状态。",true))}
                         @if !s.summary.ready&&s.route=="overview"{(hint(&s.summary.availability,true))}
                         @if s.owner()&&s.route!="updates"&&s.summary.maintenance.busy{
                             button.engine-ribbon data-act="go" data-id="updates" disabled[s.dirty]{(icon("download")) strong{(&s.summary.maintenance.stage)} span{"查看进度"}}

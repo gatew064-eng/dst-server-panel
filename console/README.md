@@ -58,6 +58,8 @@ install -m 755 target/x86_64-unknown-linux-musl/release/dst-console ../bin/dst-c
 
 ## 发布 Linux 运行包
 
+[发布流程和更新契约](../docs/UPDATES.md)。面板更新由 `service/src/maintenance/panel.rs` 负责校验下载，`service/src/panel_boot.rs` 负责以普通账号切换程序及验证启动。
+
 在仓库根目录执行 `bash deploy/package.sh`。脚本读取已经构建的 `bin/dst-console`，收集许可文件、说明和管理脚本，在 `out/` 生成压缩包、校验文件和更新过摘要的 `install.sh`。请审阅生成的安装脚本，将其同步回仓库根目录并作为同名 Release 附件发布。脚本使用当前版本的正式标签获取对应压缩包。发布到 fork 时须同步修改脚本中的仓库名。
 
 云端服务只需要 Linux 运行包。开发树保留旧版 Windows 实验入口和 SSH 连接器的源码，不参与云端安装。

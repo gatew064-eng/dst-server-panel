@@ -155,7 +155,10 @@ fi
 [[ $(id -u campfire) != 0 && $(id -gn campfire) == campfire ]] || fail '服务账号异常。'
 install -d -m 0700 -o campfire -g campfire "$home"
 digest=$(sha256sum "$src/bin/dst-console" | cut -c1-16)
-release="$root/releases/1.3.0-$digest"
+version=$(basename "$src")
+version=${version#Campfire-}
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail '发行目录命名错误。'
+release="$root/releases/$version-$digest"
 install -d -m 0755 "$release" "$release/bin" "$release/licenses"
 install -m 0755 "$src/bin/dst-console" "$release/bin/dst-console.new"
 mv -fT "$release/bin/dst-console.new" "$release/bin/dst-console"

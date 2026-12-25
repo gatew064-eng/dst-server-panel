@@ -32,7 +32,10 @@ case ${1:-status} in
         printf '服务状态      '
         systemctl is-active "$unit"
         ;;
-    version|--version|-V) /opt/campfire/current/bin/dst-console --version ;;
+    version|--version|-V)
+        root_only version
+        setpriv --reuid=campfire --regid=campfire --init-groups -- /opt/campfire/current/bin/dst-console --panel-version
+        ;;
     start|stop|restart) root_only "$1"; systemctl "$1" "$unit" ;;
     logs) root_only logs; journalctl -u "$unit" -n 80 --no-pager ;;
     help|--help|-h) echo 'campfire status | address | key | version | start | stop | restart | logs' ;;

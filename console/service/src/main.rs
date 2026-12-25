@@ -11,6 +11,8 @@ mod install;
 mod maintenance;
 mod modinfo;
 mod options_vm;
+#[cfg(target_os = "linux")]
+mod panel_boot;
 mod runtime;
 mod storage;
 use axum::{
@@ -169,7 +171,12 @@ async fn shutdown(s: Arc<Server>) {
     let mut term =
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM");
     #[cfg(target_os = "linux")]
-    tokio::select! {_=s.exit.notified()=>{},_=tokio::signal::ctrl_c()=>{},_=term.recv()=>{}}
+    tokio::select! {
+        _ = s.exit.notified() => {},
+        _ = s.dir.jobs.restart.notified() => {},
+        _ = tokio::signal::ctrl_c() => {},
+        _ = term.recv() => {},
+    }
     #[cfg(windows)]
     tokio::select! {_=s.exit.notified()=>{},_=tokio::signal::ctrl_c()=>{}}
     s.shutting_down.store(true, Ordering::SeqCst);
@@ -279,7 +286,16 @@ async fn serve() -> Any<()> {
     let cloud = false;
     let bind = if cloud { "0.0.0.0" } else { "127.0.0.1" };
     let listener = tokio::net::TcpListener::bind((bind, port)).await?;
-    let key = dir.initialize()?;
+    #[cfg(target_os = "linux")]
+    let restoring =
+        panel_boot::managed() && (dir.root.join("owner.key").exists() || panel_boot::in_trial()?);
+    #[cfg(not(target_os = "linux"))]
+    let restoring = false;
+    let key = if restoring {
+        dir.existing_key()?
+    } else {
+        dir.initialize()?
+    };
     let instance = storage::random()?;
     storage::store(&dir.root.join("instance.id"), instance.as_bytes())?;
     let account_file = dir.root.join("access/accounts.json");
@@ -325,9 +341,21 @@ async fn serve() -> Any<()> {
         tokio::time::sleep(Duration::from_millis(400)).await;
     }
     drop(lock);
+    #[cfg(target_os = "linux")]
+    if s.dir.jobs.restarting() {
+        std::process::exit(75);
+    }
     Ok(())
 }
 fn main() {
+    #[cfg(target_os = "linux")]
+    if let Some(result) = panel_boot::dispatch() {
+        if let Err(err) = result {
+            eprintln!("营火 · 面板启动器 · {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--read-mod-options")) {
         std::process::exit(if options_vm::worker() { 0 } else { 1 });
     }

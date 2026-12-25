@@ -389,7 +389,28 @@ pub struct Candidate {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
+pub struct PanelRelease {
+    pub version: String,
+    pub sha256: String,
+    pub size: u64,
+    pub asset: u64,
+    pub newer: bool,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct PanelUpdate {
+    pub managed: bool,
+    pub running: String,
+    pub previous: String,
+    pub pending: String,
+    pub notice: String,
+    pub reverted: bool,
+    pub release: Option<PanelRelease>,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct Maintenance {
+    pub panel: PanelUpdate,
     pub busy: bool,
     pub op: String,
     pub room: u32,

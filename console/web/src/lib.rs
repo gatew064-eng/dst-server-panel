@@ -22,6 +22,7 @@ pub(crate) struct Page {
     key: String,
     auth: bool,
     loading: bool,
+    panel_switch: bool,
     summary: Summary,
     room: Room,
     route: String,
@@ -268,6 +269,7 @@ fn fail(msg: String) {
     toast(msg, true)
 }
 fn login_reset() {
+    remember("camp-return", "");
     remember("camp-key", "");
     remember("camp-room", "");
     state(|s| {
@@ -283,7 +285,7 @@ fn login_reset() {
 type Web<T> = Result<T, String>;
 fn js_err(err: JsValue) -> String {
     err.as_string()
-        .unwrap_or_else(|| "无法连接营火管理台，请检查本机服务".into())
+        .unwrap_or_else(|| "暂时无法连接营火管理台，请检查服务状态".into())
 }
 async fn request(path: &str, body: Option<JsValue>) -> Web<Response> {
     let init = RequestInit::new();
@@ -382,8 +384,25 @@ fn login(key: String) {
     draw();
     spawn_local(async move {
         let id = local("camp-room").parse().unwrap_or(0);
-        match reload(id, "overview").await {
-            Ok(_) => draw(),
+        let returning = local("camp-return") == "updates";
+        match reload(id, if returning { "updates" } else { "overview" }).await {
+            Ok(_) => {
+                let switching = state(|s| {
+                    let j = &s.summary.maintenance;
+                    s.panel_switch = s.owner()
+                        && (!j.panel.pending.is_empty()
+                            || (j.busy
+                                && matches!(j.op.as_str(), "panel-update" | "panel-rollback")));
+                    if s.panel_switch {
+                        s.route = "updates".into();
+                    }
+                    s.panel_switch
+                });
+                if !switching {
+                    remember("camp-return", "");
+                }
+                draw()
+            }
             Err(e) => fail(e),
         }
     })
@@ -507,6 +526,46 @@ fn upload(file: web_sys::File) {
         Ok("已导入为新房间，启动前请核对端口和模组".into())
     });
 }
+// Poll the lightweight owner endpoint while the service is being replaced.
+// The old UI stays usable through brief network failures, then reloads the
+// matching WebAssembly client exactly once, with the same session key.
+async fn reconnect_panel(id: u32) {
+    match read::<Maintenance>("maintenance").await {
+        Ok(job) => {
+            if !state(|s| s.auth && s.panel_switch) {
+                return;
+            }
+            let finished = !job.busy && job.panel.pending.is_empty();
+            if finished
+                && !job.panel.running.is_empty()
+                && state(|s| s.summary.version != job.panel.running)
+            {
+                remember("camp-return", "updates");
+                let _ = win().location().reload();
+                return;
+            }
+            state(|s| {
+                let old = &mut s.summary.maintenance;
+                old.stage = job.stage;
+                old.op = job.op;
+                old.failed = job.failed;
+                old.entries = job.entries;
+                old.cancellable = job.cancellable;
+                old.busy = job.busy;
+                old.panel = job.panel;
+                s.unavailable = false;
+                s.panel_switch = !finished;
+            });
+            if finished {
+                remember("camp-return", "");
+                let _ = reload(id, "updates").await;
+            }
+        }
+        Err(_) => state(|s| s.unavailable = true),
+    }
+    state(|s| s.polling = false);
+    draw()
+}
 fn poll() {
     if doc().hidden() {
         return;
@@ -538,6 +597,10 @@ fn poll() {
     });
     if let Some((id, seq, prev)) = run {
         spawn_local(async move {
+            if state(|s| s.panel_switch) {
+                reconnect_panel(id).await;
+                return;
+            }
             let res = update(id, seq).await;
             let mut refresh_jobs = false;
             let mut job_changed = false;
@@ -559,7 +622,8 @@ fn poll() {
                             || old.busy != job.busy
                             || old.stage != job.stage
                             || old.cancellable != job.cancellable
-                            || old.release != job.release;
+                            || old.release != job.release
+                            || old.panel != job.panel;
                         refresh_jobs = job_changed && !job.busy;
                         if job_changed {
                             old.busy = job.busy;
@@ -568,6 +632,7 @@ fn poll() {
                             old.room = job.room;
                             old.cancellable = job.cancellable;
                             old.release = job.release;
+                            old.panel = job.panel;
                             old.entries = job.entries;
                             old.failed = job.failed;
                             old.stage = job.stage;

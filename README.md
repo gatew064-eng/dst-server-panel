@@ -1,56 +1,71 @@
 # 营火 Campfire
 
-用浏览器管理《饥荒联机版》地面、洞穴、模组和 StarveJIT。面板以 Rust 编写，WebAssembly 界面和 StarveJIT v1.2.12 的两份 Linux 运行库已内嵌。云服务器上无需编译，也无需数据库或独立的 Web 服务器。
+**《饥荒联机版》专用服务器管理面板** · Ubuntu x86-64 · Rust / WebAssembly · MIT
 
-## 一行命令安装
+在云服务器执行一行命令，就能用电脑或手机浏览器管理房间、地面与洞穴、创意工坊模组和 StarveJIT。关闭 SSH 后，面板与游戏继续运行。无需下载桌面客户端，也无需在服务器上安装 Rust、Node.js 或数据库。
 
-在 **Ubuntu x86-64 云服务器的终端** 执行。使用 root 或有 sudo 权限的登录账号，系统需有 systemd、curl 和 CA 证书。建议为专服与工坊缓存预留至少 10 GiB 磁盘空间。
+[下载正式版](https://github.com/gatew064-eng/dst-server-panel/releases/latest) · [安装与排错](docs/CONNECT.md) · [面板使用手册](docs/OPERATIONS.md) · [版本更新与回退](docs/UPDATES.md) · [源码编译](https://github.com/gatew064-eng/dst-server-panel/blob/main/console/README.md)
+
+## 第一次安装
+
+在 **Ubuntu 云服务器终端** 执行以下命令。支持 root 或具备 sudo 权限的账号，需要 systemd、curl 和 CA 证书。
 
 ```bash
 curl -fsSL https://github.com/gatew064-eng/dst-server-panel/releases/latest/download/install.sh | bash
 ```
 
-1. 安装器自动获取地址、校验发行包、准备依赖、启动面板并设为开机自启。完成后会打印 **HTTPS 地址、证书指纹和首次登录密钥**。未显示密钥时在服务器运行 `sudo campfire key`。
-2. 在云安全组及已启用的主机防火墙中放行 **TCP 17371**，建议仅允许管理者的公网 IP。用自己的浏览器打开终端给出的地址。默认使用自签名证书，首次访问时先比对浏览器显示的 SHA-256 指纹。指纹不同请停止登录。
-3. 输入密钥，在「更新中心」点击「一键安装」下载 Klei 官方专服。设置房间和令牌，按需添加模组，打开「运行概览」启动。**关闭 SSH 或浏览器不影响后台服务。**
+1. 等待安装器校验运行包、准备依赖并启动后台服务。终端会显示 **HTTPS 访问地址、证书指纹和首次登录密钥**。以后可用 `sudo campfire address` 和 `sudo campfire key` 再次查看。
+2. 在云安全组和已启用的主机防火墙中放行 **TCP 17371**，建议只允许管理员的公网 IP。用浏览器打开终端打印的地址。默认使用自签名证书，首次登录前请核对 SHA-256 指纹。
+3. 进入「更新中心 → 饥荒联机版专用服务器」，点击「一键安装」。游戏本体由 SteamCMD 单独下载。建议为专服、模组和备份预留至少 10 GiB 可用磁盘。
+4. 在「房间设置」中填写 Klei 服务器令牌，关闭离线模式。公开房间还需关闭「仅局域网」。按房间设置放行游戏 UDP 端口，首个房间默认地面 11015、洞穴 11016。到「运行概览」启动房间。
 
-[安装与常用命令](docs/CONNECT.md) · [面板操作手册](docs/OPERATIONS.md) · [最新版下载](https://github.com/gatew064-eng/dst-server-panel/releases/latest) · [查看安装脚本](https://github.com/gatew064-eng/dst-server-panel/blob/main/install.sh) · [编译与打包](https://github.com/gatew064-eng/dst-server-panel/blob/main/console/README.md)
+使用弹性 IP、NAT 或自有域名时，可[指定访问地址和 HTTPS 证书](docs/CONNECT.md)。[查看安装脚本](https://github.com/gatew064-eng/dst-server-panel/blob/main/install.sh)。
 
-> 使用 NAT、弹性 IP 或域名时，若出口地址与入站地址不同，请在安装命令末尾加 `-s -- --host 实际公网IP或域名`。面板只接受配置的主机名与端口。详见[指定访问地址与证书](docs/CONNECT.md)。
+## 更新营火面板
 
-## 管理面板
+### 已经安装 v1.4.0 或更高版本
 
-![首次登录后的更新中心](docs/console.png)
+使用管理员密钥登录，在 **更新中心 → 营火管理面板** 点击 **一键更新**。可以先点「检查更新」查看版本和下载大小。检查时允许房间运行，切换版本前请保存世界、停止所有房间并保存其他标签页的草稿。
 
-[登录界面](docs/login.png) · [创意工坊](docs/workshop.png) · [已安装模组](docs/library.png) · [动态配置](docs/dynamic.png) · [列表参数](docs/lists.png) · [手机界面](docs/workshop-phone.png)
+面板从本项目的 GitHub 正式版获取 Linux 运行包，校验后只提取面板程序。服务会短暂重启，网页自动重连。新版必须通过原管理员密钥登录、房间读取和版本检查，否则自动恢复上一版。成功更新后也可在同一位置手动恢复上一个面板版本。
 
-## 从工坊直接添加模组
+**更新会保留地面与洞穴存档、模组及参数、房间配置、备份、管理员与成员密钥、访问地址和证书。** 游戏专服、工坊模组和已安装的 StarveJIT 引擎各自独立更新。
 
-- 「模组管理 → 创意工坊」支持名称、工坊编号和链接。可按热门、订阅或发布时间排序。搜不到名称时可直接粘贴编号。按需请求 Steam 公开页面，搜索无需个人 Web API 密钥。
-- 先保存房间设置并停止所有房间。两个世界共用配置时，点击「添加并下载」会同时启用。分开配置时先选择地面或洞穴。下载成功后只改所选条目的启用状态，保留旧参数。管理器不会擅自补装依赖、合集或其他无关模组。
-- 点「配置」后可以搜索选项、参数键和分组，查看中文帮助。隔离进程读取 `modinfo.lua`，解析循环、函数和翻译表。需要实际游戏环境或不受支持的脚本可能只显示部分设置。可继续使用类型表单和高级 JSON。
-- 只有管理器会在隔离进程中读取元数据。真正开服后，游戏会执行已启用的模组代码。请只安装可信内容。
+### 从 v1.3.0 升级
 
-## 开服与维护
+v1.3.0 还没有面板更新入口。使用原一键安装命令部署的用户，先备份并停止全部房间，然后在服务器终端执行一次以下命令。升级后用原地址和密钥登录，刷新页面即可看到新入口。
 
-- 在「房间设置 → 网络与权限」填写 Klei 服务器令牌，关闭离线模式。公开房间还需关闭「仅局域网」。按房间设置放行相应的游戏 UDP 端口。首个房间的地面与洞穴默认使用 11015、11016。
-- 选择 StarveJIT 后，等待两个分片就绪，在「StarveJIT 引擎」分别查看实际加载回执。内置引擎有对应的专服构建号范围。遇到不兼容可以停服后切回官方原版，保留房间存档。
-- 换版或迁移前先停服并备份。云端安装使用独立数据目录 `/var/lib/campfire/data`。旧版手动安装不会自动迁入，参见[部署与迁移说明](docs/CONNECT.md)。
-- 管理端口和游戏端口分开。请只安装可信模组，使用独立的只读或运维密钥分享特定房间的权限。
+```bash
+sudo campfire stop && curl -fsSL https://github.com/gatew064-eng/dst-server-panel/releases/latest/download/install.sh | bash
+```
 
-## 更新规则
+如果之前使用 `./start.sh` 手动运行，请先阅读[迁移说明](docs/CONNECT.md)，避免误用新目录。
 
-| 功能 | 工作方式 |
+## 面板预览
+
+![营火更新中心，顶部可检查面板版本、一键更新或恢复上版](docs/upgrade.png)
+
+图中的 v1.3.99 是演示回退机制使用的隔离测试版本。实际按钮显示本机上一次成功运行的版本。
+
+| 功能 | 可在浏览器完成的操作 |
 | --- | --- |
-| 安装和更新专服 | 使用 Valve SteamCMD。识别已装专服后显示「更新专服」。游戏升级有可能暂时超出引擎支持范围。 |
-| 创意工坊 | 只合并当前房间实际启用的编号。开服和重启前检查更新，有变化时启动一个 SteamCMD 进程，按工坊编号依次下载。两个分片共用同一份缓存。不会为更新强制踢出玩家。 |
-| StarveJIT | 手动检查上游最新正式版，只有文件摘要匹配的兼容新版才可安装。切换后保留上一个版本，支持兼容性检查及回退。 |
-| 不兼容或未确认加载 | 停服后打开「StarveJIT 引擎」，选择「官方原版」并保存。此操作保留当前房间存档。修复引擎会恢复内置的 v1.2.12。 |
+| 房间与世界 | 创建、复制和导入房间，独立设置地面与洞穴，查看分片状态、CPU、内存和日志 |
+| 创意工坊 | 按名称、编号或链接搜索，添加并下载模组，按分片配置，开服前同步 |
+| StarveJIT | 切换官方原版和 StarveJIT，检查适配的游戏构建，查看两个分片的实际加载回执 |
+| 存档与权限 | 创建和恢复备份，管理玩家名单，为成员分配特定房间的只读或运维密钥 |
 
-**低配主机建议**  先运行一个地面和洞穴房间。下载任务降低调度优先级并串行执行。房间运行时不改动共享文件，管理器不会定时唤醒分片、降游戏频率或裁剪实体。首次安装或更新需要访问 Steam 和相应下载节点，检查或安装 StarveJIT 需要访问 GitHub。配置状态和性能指标的含义见[操作手册](docs/OPERATIONS.md)。
+![创意工坊搜索与添加模组](docs/workshop.png)
 
-## 源码和许可
+[登录界面](docs/login.png) · [已安装模组](docs/library.png) · [动态参数](docs/dynamic.png) · [列表参数](docs/lists.png) · [手机界面](docs/workshop-phone.png)
 
-[验证范围](docs/VALIDATION.md) · [第三方组件及校验值](THIRD_PARTY.md) · [MIT 许可证](LICENSE)
+## 低配服务器的使用建议
 
-营火管理器的原创代码按 MIT 许可证发布。StarveJIT、Lua、Rust 依赖及其他第三方内容保留各自的许可证。发行包不包含游戏本体、工坊模组、服务器令牌、用户存档或虚拟机。
+管理面板使用预编译的 Linux 程序，网页内嵌在同一个可执行文件中。维护任务串行执行，面板仅在管理员请求时访问 GitHub 检查自身版本。面向双核、4 GiB 主机，建议先开一个含地面和洞穴的房间，再根据单核负载和内存余量逐步添加模组。实际可承载人数取决于处理器、世界规模和模组。
+
+内置 StarveJIT v1.2.12。遇到新游戏构建尚未适配的情况，可以停服后切回官方原版。模组动态设置由隔离的 Lua 解析进程读取。依赖真实游戏运行环境的复杂选项可能需要手动配置。请只启用可信模组。
+
+## 开发与许可
+
+[编译说明](https://github.com/gatew064-eng/dst-server-panel/blob/main/console/README.md) · [发布新版](docs/UPDATES.md) · [验证记录](docs/VALIDATION.md) · [第三方来源](THIRD_PARTY.md) · [MIT 许可证](LICENSE)
+
+营火管理器的原创代码使用 MIT 许可证。项目参考了 [DMP](https://github.com/miracleEverywhere/dst-management-platform-api) 的管理流程，使用 [StarveJIT](https://github.com/f1sherb0y/StarveJIT) 的官方运行库。第三方内容保留各自许可证。项目不包含游戏本体、工坊模组、玩家存档或服务器令牌。

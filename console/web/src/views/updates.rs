@@ -23,6 +23,7 @@ fn item(
 }
 pub(super) fn center(s: &Page) -> Markup {
     let j = &s.summary.maintenance;
+    let cloud = &j.panel;
     let p = &s.summary.package;
     let frozen = j.busy || s.busy || !s.summary.active.is_empty();
     let lab = s.summary.lab;
@@ -35,6 +36,9 @@ pub(super) fn center(s: &Page) -> Markup {
         .count();
     let recover = s.summary.availability.contains("模组更新中断");
     let job = match j.op.as_str() {
+        "panel-check" => "面板检查",
+        "panel-update" => "面板更新",
+        "panel-rollback" => "面板恢复",
         "install" => "专服安装",
         "check" => "版本检查",
         "details" => "工坊资料",
@@ -53,13 +57,58 @@ pub(super) fn center(s: &Page) -> Markup {
         @if lab{
             (hint("本机为离线演示环境，可以检查 StarveJIT 正式版。安装专服、同步工坊模组和切换引擎版本需在 Ubuntu 原生版操作。",false))
         }@else if !s.summary.active.is_empty()&&!j.busy{
-            (hint("有房间正在运行。手动维护前，请先保存世界并停止所有房间。",false))
+            (hint("有房间正在运行，可以检查面板版本。更新前请先保存世界并停止所有房间。",false))
         }
         @if !s.summary.ready&&(lab||recover){(hint(&s.summary.availability,true))}
         article.panel.up-panel{
             div.up-head{
                 div.row{(icon("machine")) strong{(if lab{"Ubuntu 虚拟机"}else{"Ubuntu · x86-64"})}}
                 span{(if lab{"本机离线".to_string()}else if j.disk_mib==0{"低优先级 · 串行下载".to_string()}else{format!("数据盘可用 {:.1} GiB",j.disk_mib as f64/1024.)})}
+            }
+            @if !lab {
+                (item("download","营火管理面板",
+                    &format!("当前 v{} · GitHub 正式版",s.summary.version),
+                    if !cloud.managed {pill("手动部署","")}
+                    else if s.panel_switch || !cloud.pending.is_empty(){pill("正在更新","doing")}
+                    else if cloud.release.as_ref().is_some_and(|r|r.newer){pill("有新版本","warn")}
+                    else if cloud.release.is_some(){pill("已是最新","ok")}
+                    else{pill("云端托管","ok")},
+                    html!{
+                        @if cloud.managed{
+                            (button("maintain","panel-check","refresh","检查更新","small",j.busy||s.busy||s.panel_switch))
+                            (button("maintain","panel-update","download","一键更新","small primary",frozen||s.dirty||s.panel_switch||cloud.release.as_ref().is_some_and(|r|!r.newer)))
+                        }
+                    },
+                    html!{
+                        div.up-fine{
+                            @if cloud.managed {
+                                span{"只更新面板程序，保留存档、模组、配置和密钥。"}
+                            }@else{
+                                span{"手动运行的面板需通过终端升级。"}
+                            }
+                            a.shop-link href="https://github.com/gatew064-eng/dst-server-panel/releases/latest" target="_blank" rel="noopener noreferrer"{"发布说明"(icon("out"))}
+                        }
+                        @if let Some(r)=&cloud.release {
+                            @if r.newer { div.up-result{
+                                div{strong{"可更新至 v"(&r.version)}
+                                    p{(format!("下载 {:.1} MiB · 切换时网页自动重连，验证失败将恢复原版",r.size as f64/1048576.))}
+                                }
+                            } }
+                        }
+                        @if !cloud.pending.is_empty()||s.panel_switch{
+                            div.up-result{div{strong{"面板更新中"}
+                                p{(if s.unavailable || !cloud.pending.is_empty() {"正在重新连接并验证登录，请保留此页面。"}else{&j.stage})}
+                            }}
+                        }@else if !cloud.notice.is_empty()||!cloud.previous.is_empty(){
+                            div class=(if cloud.reverted{"up-result up-warning"}else{"up-result"}){
+                                div{p{(&cloud.notice)}}
+                                @if !cloud.previous.is_empty(){
+                                    (button("maintain","panel-rollback","backup",&format!("恢复 v{}",&cloud.previous),"small",frozen||s.dirty))
+                                }
+                            }
+                        }
+                    }
+                ))
             }
             (item("machine","饥荒联机版专用服务器",
                 &if lab{"沿用本机镜像中的 Linux 专服".to_string()}else if !ready{"通过 SteamCMD 匿名安装 · App 343050".to_string()}else{format!("构建 {version} · App 343050")},

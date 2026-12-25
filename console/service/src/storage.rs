@@ -70,6 +70,16 @@ impl Layout {
             .join(if archive { "archived" } else { "state" })
             .join(format!("{id}.json"))
     }
+    // A managed restart must never recreate a room, overwrite engine selection,
+    // or silently replace the existing owner's key.
+    pub fn existing_key(&self) -> Any<String> {
+        let path = self.root.join("owner.key");
+        let key = fs::read_to_string(path)?.trim().to_string();
+        if key.len() != 48 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("owner.key 长度或格式错误".into());
+        }
+        Ok(key)
+    }
     pub fn initialize(&self) -> Any<String> {
         for dir in [
             "state", "archived", "rooms", "backups", "machines", "logs", "access",
@@ -80,10 +90,7 @@ impl Layout {
         if !path.exists() {
             store(&path, random()?.as_bytes())?;
         }
-        let key = fs::read_to_string(path)?.trim().to_string();
-        if key.len() != 48 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("owner.key 长度或格式错误".into());
-        }
+        let key = self.existing_key()?;
         if !self.root.join("engine-selection.json").exists() && !self.sj_dir().exists() {
             // Keep stock launch and configuration editing available even if
             // this directory is read-only or the engine cannot be installed.

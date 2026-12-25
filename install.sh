@@ -6,7 +6,7 @@ install_campfire() (
     set -euo pipefail
     export PATH=/usr/sbin:/usr/bin:/sbin:/bin
     umask 077
-    local version='1.3.0' sha='64af31e18e82d152851e3e44f108ad54e918d415a7af75ec20ddcdddee8c73fa'
+    local version='1.4.0' sha='c513639908b453c309e3e187326b4c851c76faf98cf3db1860d7ed9c16547c3d'
     local repo='gatew064-eng/dst-server-panel'
     local file="Campfire-$version-Ubuntu-x86_64.tar.gz"
     local url="https://github.com/$repo/releases/download/v$version/$file"
