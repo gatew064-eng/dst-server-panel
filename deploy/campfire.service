@@ -1,0 +1,24 @@
+[Unit]
+Description=Campfire DST panel (StarveJIT)
+After=network.target
+
+[Service]
+Type=exec
+User=campfire
+Group=campfire
+WorkingDirectory=/var/lib/campfire
+Environment=HOME=/var/lib/campfire
+EnvironmentFile=/etc/campfire/panel.env
+ExecStart=/opt/campfire/current/bin/dst-console --no-open --data /var/lib/campfire/data --game /var/lib/campfire/data/server --port ${CAMPFIRE_PORT} --https ${CAMPFIRE_HOST} /etc/campfire/panel.crt /etc/campfire/panel.key
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=120
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

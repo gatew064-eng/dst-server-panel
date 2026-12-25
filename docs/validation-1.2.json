@@ -1,0 +1,67 @@
+{
+  "product": "Campfire",
+  "version": "1.2.0",
+  "date": "2026-12-25",
+  "platform": "Ubuntu 24.04 x86_64 local snapshot",
+  "vcpu": 2,
+  "ram_mib": 4096,
+  "existing_server_build": "768999",
+  "connection": {
+    "client": "Windows OpenSSH",
+    "mode": "embedded upload",
+    "forward": "127.0.0.1",
+    "verified_ssh": true,
+    "verified_scp": true,
+    "auto_browser_launch_tested": false,
+    "hosted_url_tested": false,
+    "public_cloud_tested": false,
+    "prereqs_preinstalled": true,
+    "first_large_transfer_tunnel_timeout": true,
+    "retry_with_separate_vm_nics": true,
+    "guest_exit": 0
+  },
+  "steam": {
+    "app": 322330,
+    "search_first_page": 30,
+    "downloaded": [
+      "1185229307",
+      "2189004162"
+    ],
+    "master_enabled": true,
+    "caves_enabled": true,
+    "boolean_roundtrip": true,
+    "room_revision": 5
+  },
+  "options": [
+    {
+      "id": "2189004162",
+      "options": 114,
+      "dropdowns": 110,
+      "choices": 363,
+      "runtime_dependent_lists": 4,
+      "defaults_read": true,
+      "array_editor": true,
+      "cached": true
+    },
+    {
+      "id": "1185229307",
+      "options": 13,
+      "choices": 38
+    },
+    {
+      "id": "3153141705",
+      "options": 15,
+      "choices": 56,
+      "existing_files": true
+    }
+  ],
+  "browser": {
+    "mobile_width": 390,
+    "horizontal_overflow": 0
+  },
+  "starvejit": {
+    "version": "1.2.12",
+    "archive_sha256": "a1792d5f04b75e71b0743bff17fcf0249a06435ed721c1a07b729c1770384eb1"
+  },
+  "game_benchmark": false
+}

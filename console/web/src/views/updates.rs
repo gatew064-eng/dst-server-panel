@@ -1,0 +1,161 @@
+use super::*;
+fn pill(text: &str, tone: &str) -> Markup {
+    html! {span class=(format!("up-pill {tone}")){i{}(text)}}
+}
+fn item(
+    icon_name: &str,
+    heading: &str,
+    sub: &str,
+    state: Markup,
+    buttons: Markup,
+    detail: Markup,
+) -> Markup {
+    html! {
+        section.up-item{
+            div.up-line{
+                span class=(format!("up-icon {icon_name}")){(icon(icon_name))}
+                div.up-label{div.row{h2{(heading)}(state)}p{(sub)}}
+                div.up-actions{(buttons)}
+            }
+            (detail)
+        }
+    }
+}
+pub(super) fn center(s: &Page) -> Markup {
+    let j = &s.summary.maintenance;
+    let p = &s.summary.package;
+    let frozen = j.busy || s.busy || !s.summary.active.is_empty();
+    let lab = s.summary.lab;
+    let ready = s.summary.ready;
+    let room = &s.room;
+    let all = room.enabled_mods().count();
+    let have = room
+        .enabled_mods()
+        .filter(|m| j.mods.contains_key(&m.id))
+        .count();
+    let recover = s.summary.availability.contains("模组更新中断");
+    let job = match j.op.as_str() {
+        "install" => "专服安装",
+        "check" => "版本检查",
+        "details" => "工坊资料",
+        "add" => "添加工坊模组",
+        "mods" | "auto" => "工坊同步",
+        "upgrade" => "引擎更新",
+        "rollback" => "版本回退",
+        _ => "维护记录",
+    };
+    let version = if !p.build.is_empty() {
+        p.build.as_str()
+    } else {
+        &s.status.version
+    };
+    html! {
+        @if lab{
+            (hint("本机为离线演示环境，可以检查 StarveJIT 正式版。安装专服、同步工坊模组和切换引擎版本需在 Ubuntu 原生版操作。",false))
+        }@else if !s.summary.active.is_empty()&&!j.busy{
+            (hint("有房间正在运行。手动维护前，请先保存世界并停止所有房间。",false))
+        }
+        @if !s.summary.ready&&(lab||recover){(hint(&s.summary.availability,true))}
+        article.panel.up-panel{
+            div.up-head{
+                div.row{(icon("machine")) strong{(if lab{"Ubuntu 虚拟机"}else{"Ubuntu · x86-64"})}}
+                span{(if lab{"本机离线".to_string()}else if j.disk_mib==0{"低优先级 · 串行下载".to_string()}else{format!("数据盘可用 {:.1} GiB",j.disk_mib as f64/1024.)})}
+            }
+            (item("machine","饥荒联机版专用服务器",
+                &if lab{"沿用本机镜像中的 Linux 专服".to_string()}else if !ready{"通过 SteamCMD 匿名安装 · App 343050".to_string()}else{format!("构建 {version} · App 343050")},
+                if ready{pill("已就绪","ok")}else if recover{pill("待恢复","warn")}else{pill("待安装","warn")},
+                html!{
+                    @if lab{(button("info","","info","环境信息","small",s.busy))}
+                    @else{
+                        (button("maintain","install",if ready{"refresh"}else{"download"},if ready{"更新专服"}else if s.summary.availability.contains("尚未完成"){"继续安装"}else{"一键安装"},if ready{"small"}else{"small primary"},frozen||!j.steam_hint.is_empty()||recover))
+                    }
+                },
+                html!{
+                    @if !lab{
+                        div.up-fine{
+                            span{(if j.steam_ready{"SteamCMD 已就绪"}else{"安装时自动准备 SteamCMD"})}
+                            code{(&j.server_dir)}
+                        }
+                        @if !j.steam_hint.is_empty(){
+                            div.up-warning{(&j.steam_hint)@if j.steam_hint.contains("Ubuntu"){
+                                code{"sudo apt-get update && sudo apt-get install -y ca-certificates curl libc6-i386 lib32gcc-s1 lib32stdc++6"}
+                            }}
+                        }
+                    }
+                }
+            ))
+            (item("cpu","StarveJIT",
+                &format!("当前 v{} · 内置 v{}",p.version,SJ_VERSION),
+                if !p.installed{pill("待修复","warn")}else if !p.issue.is_empty()&&ready{pill("不匹配","warn")}else if lab||!ready{pill("运行库已校验","ok")}else{pill("兼容","ok")},
+                html!{
+                    @if !lab&&!p.previous.is_empty(){(button("maintain","rollback","backup",&format!("回退 v{}",p.previous),"small",frozen))}
+                    (button("maintain","check","refresh","检查新版","small",frozen))
+                },
+                html!{
+                    div.up-fine{span{"已支持的构建"}
+                        a.shop-link href=(format!("https://github.com/f1sherb0y/StarveJIT/releases/tag/v{}",p.version)) target="_blank" rel="noopener noreferrer"{"官方发布页"(icon("out"))}
+                        div.up-builds{
+                            @for build in &p.builds{span class=(if build==version&&p.issue.is_empty(){"matched"}else{""}){(build)}}
+                        }
+                    }
+                    @if !p.issue.is_empty()&&ready||!p.installed{
+                        div.up-warning{(&p.issue)}
+                    }
+                    @if !p.installed{(button("repair","","refresh","恢复内置运行库","small",frozen))}
+                    @if let Some(c)=&j.release{
+                        div.up-result{
+                            div{strong{"正式版 v"(&c.version)" · "(if c.newer{"发现新版"}else if c.version==p.version{"已是当前版本"}else{"保留本机版本"})}
+                                p{(&c.message)}
+                                @if c.newer{p{"支持构建 " (c.builds.join(" · "))}}
+                            }
+                            @if !lab&&c.newer{
+                                (button("maintain","upgrade","download","安装新版","small primary",frozen||!c.compatible||!ready))
+                            }
+                        }
+                    }
+                }
+            ))
+            (item("mods","创意工坊",
+                &if room.id==0{"创建房间后可同步模组".into()}else{format!("{} · 已安装 {have} / {all} 个启用的模组",room.name)},
+                if lab{pill("离线镜像","")}else if room.auto_mods{pill("开服前同步","ok")}else{pill("手动同步","")},
+                html!{
+                    (button("go","mods","tune","模组管理","small",s.busy||room.id==0))
+                    @if !lab{(button("maintain","mods","refresh",if recover{"恢复同步"}else{"立即同步"},"small",frozen||(!recover&&(!ready||all==0||!j.steam_hint.is_empty()))))}
+                },
+                html!{
+                    @if all>0{
+                        div.up-fine{
+                            span{(if room.caves{"地面与洞穴合并清单"}else{"地面清单"})}
+                            @if all>have{
+                                span.up-missing{(all-have)" 个待下载"}
+                            }@else{span{"文件已就绪"}}
+                        }
+                    }
+                }
+            ))
+        }
+        article.panel.up-log aria-live="polite"{
+            div.up-head{
+                div.row{(icon("clock"))strong{"最近任务"}}
+                @if j.busy{(pill("执行中","doing"))}
+                @else if !j.stage.is_empty(){(if j.failed{pill("未完成","warn")}else{pill("已完成","ok")})}
+            }
+            @if j.stage.is_empty(){
+                p.up-idle{"暂无维护任务。安装和更新逐项执行，不会定时唤醒游戏进程。"}
+            }@else{
+                div.up-event{
+                    div{
+                        strong{(job)}
+                        p class=(if j.failed{"up-error"}else{""}){(&j.stage)}
+                    }
+                    @if j.busy&&j.cancellable{(button("maintain","cancel","x","取消任务","small",s.busy))}
+                }
+                @if !j.entries.is_empty(){
+                    ol.up-steps{
+                        @for entry in j.entries.iter().rev().filter(|e|**e!=j.stage).take(4){li{(entry)}}
+                    }
+                }
+            }
+        }
+    }
+}

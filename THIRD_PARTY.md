@@ -1,0 +1,49 @@
+# 第三方来源与文件校验
+
+营火管理台通过独立进程运行用户已安装的官方专服。源码包与运行包均不包括 Klei 专服、Steam、玩家存档、工坊文件或 Ubuntu 虚拟机。房间、分片、模组、备份等管理流程参考 [DMP](https://github.com/miracleEverywhere/dst-management-platform-api)。运行时无需部署 DMP 后端或连接其数据库。
+
+## 云端管理入口
+
+- 云端 HTTPS 由 [tokio-rustls](https://github.com/rustls/tokio-rustls)、[rustls](https://github.com/rustls/rustls)、[ring](https://github.com/briansmith/ring) 和 [hyper](https://github.com/hyperium/hyper) 提供。操作系统的 OpenSSL 命令行用于安装期间的证书生成与检查。
+- 一行安装使用 [GitHub Releases 的稳定附件地址](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)。发布的安装脚本包含配套 Linux 运行包的 SHA-256。脚本不会把管理员密钥写入浏览器地址。
+
+## 模组解析和远程连接
+
+- 管理功能参考 DMP 的[工坊搜索](https://github.com/miracleEverywhere/dst-management-platform-api/blob/master/service/mod/steam.go)、[配置管理](https://github.com/miracleEverywhere/dst-management-platform-api/blob/master/service/mod/config.go)和[受限 Lua 环境](https://github.com/miracleEverywhere/dst-management-platform-api/blob/master/utils/safeLua.go)。营火未打包 DMP 服务、密钥或数据库。独立实现的关键词搜索读取 [Steam 公开工坊](https://steamcommunity.com/workshop/browse/?appid=322330) 返回的结构化数据。
+- [mlua](https://github.com/mlua-rs/mlua) 及其原生绑定使用 MIT 许可。通过 lua-src 构建的 [Lua 5.1](https://www.lua.org/manual/5.1/) 用于选项解析子进程。[Lua 5.1 许可文件](licenses/Lua-5.1.txt)。与游戏使用的 StarveJIT 分别运行。
+- 连接器调用用户操作系统的 [OpenSSH 客户端](https://man.openbsd.org/ssh.1) 和 [SCP](https://man.openbsd.org/scp.1)，没有随包分发 OpenSSH。
+
+## SteamCMD 与创意工坊
+
+通过 [Valve SteamCMD](https://developer.valvesoftware.com/wiki/SteamCMD) 匿名安装专服并下载公开工坊内容。管理器内没有打包 SteamCMD。若系统中没有现成安装，首次使用会从 [Valve CDN](https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz) 获取 Linux 引导包并核对 SHA-256 `cebf0046bfd08cf45da6bc094ae47aa39ebf4155e5ede41373b579b8f1071e7c`。如上游更换文件，请使用已安装的系统 SteamCMD，或在核对新版发行文件后更新引导包摘要。
+
+已保存模组的资料来自 Steam Web API 的 GetPublishedFileDetails。文档截图展示的工坊条目、名称和预览图属于各自作者。发布包不附带模组本体。查询正式版和安装新引擎通过 GitHub 的 [Releases API](https://docs.github.com/en/rest/releases/releases) 进行。核验依据来自同一上游发布者，不提供独立的代码审计或签名保证。
+
+## StarveJIT
+
+[StarveJIT v1.2.12 发布页](https://github.com/f1sherb0y/StarveJIT/releases/tag/v1.2.12) · [Linux x64 专服原始压缩包](https://github.com/f1sherb0y/StarveJIT/releases/download/v1.2.12/StarveJIT-v1.2.12-linux-x64-dst-server.tar.gz) · [固定版本构建记录](https://github.com/f1sherb0y/StarveJIT/tree/b238f7c615f1eea7d01355f233d0e7856ce90f18/dst/builds)
+
+| 来自上游的文件 | SHA-256 |
+| --- | --- |
+| `StarveJIT-v1.2.12-linux-x64-dst-server.tar.gz` | `a1792d5f04b75e71b0743bff17fcf0249a06435ed721c1a07b729c1770384eb1` |
+| `libstarvejit_dst.so` | `5ada05bcfd600f9ff64aebcd2b855aed9dfc9c4d818211e38ee54e983c617d5d` |
+| `libstarvejit.so` | `01439c681057ec14fc88498c799775e8101d1ad031c0f1027b6d813129ed698d` |
+
+管理器内嵌的两个动态库来自上述压缩包，未修改二进制。无须运行上游安装脚本。上游说明中描述了默认故障上报行为。本管理器在启动 StarveJIT 时显式设置 `STARVEJIT_REPORTS=0`。
+
+- [StarveJIT 授权与声明](licenses/StarveJIT.txt)
+- [LuaJIT、Lua 与 dlmalloc 声明](licenses/LuaJIT.txt)
+- [Rust 第三方依赖授权文本](licenses/Rust-dependencies.txt) · [Apache License 2.0](licenses/Apache-2.0.txt)
+
+## 已登记的官方专服程序
+
+只比较本机 `bin64/dontstarve_dedicated_server_nullrenderer_x64` 的大小与完整摘要。下表用于验证兼容性，不附带程序。
+
+| Linux 构建号 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| 768999 | 5470496 | `41e08e03ebc7e14dfb0f14c0460e3ba56fe6e4c9383055db5db7a3c77ae7e5d9` |
+| 768736 | 5458208 | `6069f400f291232bab428e6ef16fcb77684c3c34bf7fe51948a8f337365f5dd1` |
+| 768513 | 5458208 | `54605000b7be85a92d1dea73e027233f44d16c897ab687c3a17927e2d2a685b3` |
+| 765779 | 5445856 | `17fdacd3f5f6601f8a3ba95e0b0324db8d0164fdc8da01f12dc7da7a950eaf67` |
+
+第三方的授权声明仅适用于各自组件。本地交付没有替项目所有者选择营火自身的对外发布许可证。

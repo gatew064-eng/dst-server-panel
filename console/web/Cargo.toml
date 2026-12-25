@@ -1,0 +1,16 @@
+[package]
+name="camp-web"
+version.workspace=true
+edition="2021"
+[lib]
+crate-type=["cdylib"]
+[dependencies]
+camp-core={path="../domain"}
+serde.workspace=true
+serde_json.workspace=true
+maud="0.27"
+wasm-bindgen="=0.2.105"
+wasm-bindgen-futures="=0.4.55"
+js-sys="=0.3.82"
+web-sys={version="=0.3.82",features=["Window","Document","HtmlElement","HtmlInputElement","HtmlSelectElement","HtmlTextAreaElement","HtmlButtonElement","HtmlAnchorElement","Node","Element","DomTokenList","HtmlCollection","NodeList","Location","Event","InputEvent","KeyboardEvent","MouseEvent","EventTarget","Request","RequestInit","RequestMode","Response","Headers","Storage","Navigator","Clipboard","History","Blob","Url","File","FileList","FileReader","FormData","CssStyleDeclaration","console"]}
+

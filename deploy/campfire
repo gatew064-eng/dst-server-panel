@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Campfire administration for the local cloud host
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+conf=/etc/campfire
+unit=campfire.service
+root_only() {
+    if (( EUID != 0 )); then echo "请使用 sudo campfire $1" >&2; exit 1; fi
+}
+address() {
+    local host port
+    host=$(sed -n 's/^CAMPFIRE_HOST=//p' "$conf/panel.env")
+    port=$(sed -n 's/^CAMPFIRE_PORT=//p' "$conf/panel.env")
+    printf '浏览器地址    https://%s:%s/\n' "$host" "$port"
+    printf '管理端口      TCP %s（建议仅允许你的管理端公网 IP）\n' "$port"
+    if [[ -f $conf/self-signed ]]; then
+        echo '本机生成的自签名证书。首次访问会有提示，请先比对浏览器证书的 SHA-256 指纹，再输入密钥。'
+    fi
+    openssl x509 -in "$conf/panel.crt" -noout -fingerprint -sha256 -enddate
+    echo '管理员密钥    sudo campfire key'
+}
+case ${1:-status} in
+    address|url) address ;;
+    key)
+        root_only key
+        key=$(setpriv --reuid=campfire --regid=campfire --init-groups -- head -c 49 /var/lib/campfire/data/owner.key)
+        [[ $key =~ ^[0-9a-fA-F]{48}$ ]] || { echo '管理员密钥不存在或损坏。' >&2; exit 1; }
+        printf '%s\n' "$key"
+        ;;
+    status)
+        address
+        printf '服务状态      '
+        systemctl is-active "$unit"
+        ;;
+    version|--version|-V) /opt/campfire/current/bin/dst-console --version ;;
+    start|stop|restart) root_only "$1"; systemctl "$1" "$unit" ;;
+    logs) root_only logs; journalctl -u "$unit" -n 80 --no-pager ;;
+    help|--help|-h) echo 'campfire status | address | key | version | start | stop | restart | logs' ;;
+    *) echo '未知操作，请运行 campfire help' >&2; exit 2 ;;
+esac

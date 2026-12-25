@@ -1,0 +1,12 @@
+/bin/
+/console/target/
+/data/
+/out/
+*.qcow2
+owner.key
+cluster_token.txt
+*.log
+*.key
+*.crt
+*.pem
+.env
