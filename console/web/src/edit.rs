@@ -36,6 +36,7 @@ fn field(s: &mut Page, k: &str, v: String, b: bool) -> bool {
         }
         "option_group" => {
             s.option_group = v;
+            s.option_page = 0;
             changed = false;
             redraw = true;
         }
@@ -50,6 +51,7 @@ fn field(s: &mut Page, k: &str, v: String, b: bool) -> bool {
         "mod_id" => {
             s.mod_id = v;
             s.option_search.clear();
+            s.option_page = 0;
             s.option_group.clear();
             s.options.clear();
             s.options_state.clear();
@@ -124,6 +126,7 @@ fn field(s: &mut Page, k: &str, v: String, b: bool) -> bool {
         "voting" => r.voting = b,
         "lan" => r.lan = b,
         "offline" => r.offline = b,
+        "split_threads" => r.split_threads = b,
         "steam_group" => r.steam_group = v,
         "group_only" => r.group_only = b,
         "group_admins" => r.group_admins = b,
@@ -236,6 +239,9 @@ fn assign(key: String, v: String, checked: bool) {
         if let Some(el) = doc().get_element_by_id("save") {
             let _ = el.remove_attribute("disabled");
         }
+        if let Some(el) = doc().get_element_by_id("save-start") {
+            let _ = el.remove_attribute("disabled");
+        }
         if let Some(el) = doc().get_element_by_id("undo") {
             let _ = el.remove_attribute("disabled");
         }
@@ -249,66 +255,18 @@ pub fn input(e: Event) {
         return;
     };
     if let Some(n) = el.dyn_ref::<HtmlInputElement>() {
-        if key == "option_search" {
-            let term = n.value();
-            state(|s| s.option_search = term.clone());
-            let q = term.trim().to_lowercase();
-            let group = state(|s| s.option_group.clone());
-            let mut shown = 0;
-            if let Ok(list) = doc().query_selector_all("[data-option-title]") {
-                for i in 0..list.length() {
-                    if let Some(e) = list.item(i).and_then(|v| v.dyn_into::<Element>().ok()) {
-                        if (group.is_empty()
-                            || e.get_attribute("data-option-group").as_deref() == Some(&group))
-                            && e.get_attribute("data-option-title")
-                                .unwrap_or_default()
-                                .contains(&q)
-                        {
-                            let _ = e.remove_attribute("hidden");
-                            shown += 1;
-                        } else {
-                            let _ = e.set_attribute("hidden", "");
-                        }
-                    }
-                }
-            }
-            if let Some(el) = doc().get_element_by_id("option-empty") {
-                if shown == 0 {
-                    let _ = el.remove_attribute("hidden");
+        if key == "option_search" || key == "mod_search" {
+            let options = key == "option_search";
+            state(|s| {
+                if options {
+                    s.option_search = n.value();
+                    s.option_page = 0;
                 } else {
-                    let _ = el.set_attribute("hidden", "");
+                    s.mod_search = n.value();
+                    s.mod_page = 0;
                 }
-            }
-            return;
-        }
-        if key == "mod_search" {
-            let query = n.value();
-            state(|s| s.mod_search = query.clone());
-            let normalized = query.trim().to_lowercase();
-            let mut shown = 0;
-            if let Ok(all) = doc().query_selector_all("[data-workshop-title]") {
-                for i in 0..all.length() {
-                    if let Some(el) = all.item(i).and_then(|v| v.dyn_into::<Element>().ok()) {
-                        if el
-                            .get_attribute("data-workshop-title")
-                            .unwrap_or_default()
-                            .contains(&normalized)
-                        {
-                            let _ = el.remove_attribute("hidden");
-                            shown += 1;
-                        } else {
-                            let _ = el.set_attribute("hidden", "");
-                        }
-                    }
-                }
-            }
-            if let Some(el) = doc().get_element_by_id("mods-empty") {
-                if shown == 0 {
-                    let _ = el.remove_attribute("hidden");
-                } else {
-                    let _ = el.set_attribute("hidden", "");
-                }
-            }
+            });
+            views::replace_results(options);
             return;
         }
         if !matches!(n.type_().as_str(), "file" | "checkbox" | "radio") {
@@ -568,25 +526,26 @@ fn apply_editor() -> Web<()> {
                     m.id = id.into();
                     m.name = name;
                     if cave {
-                        m.cave_config = Some(cfg)
+                        m.cave_config = Some(cfg.into())
                     } else {
                         if !r.same_mods && m.cave_config.is_none() {
                             m.cave_config = Some(m.config.clone());
                         }
-                        m.config = cfg
+                        m.config = cfg.into()
                     }
                 } else {
+                    let (config, cave_config) = if cave {
+                        (Default::default(), Some(cfg.into()))
+                    } else {
+                        (cfg.into(), None)
+                    };
                     r.mods.push(Mod {
                         id: id.into(),
                         name,
                         master: !cave,
                         caves: cave || r.same_mods,
-                        config: if cave {
-                            Default::default()
-                        } else {
-                            cfg.clone()
-                        },
-                        cave_config: cave.then_some(cfg),
+                        config,
+                        cave_config,
                     });
                 }
             }
@@ -972,6 +931,45 @@ pub fn click(act: &str, id: &str) {
             draw()
         }
         "refresh" => refresh(),
+        "network" => {
+            state(|s| s.network_open = !s.network_open);
+            draw()
+        }
+        "inspect-network" => inspect_network(),
+        "network-settings" => {
+            state(|s| {
+                s.route = "settings".into();
+                s.tab = 1;
+                s.drawer = false;
+            });
+            win().scroll_to_with_x_and_y(0., 0.);
+            draw()
+        }
+        "public-draft" => {
+            state(|s| {
+                if !s.locked() && !s.summary.lab {
+                    s.room.offline = false;
+                    s.room.lan = false;
+                    s.dirty = true;
+                }
+            });
+            draw();
+        }
+        "set-tuning" => {
+            state(|s| {
+                if s.locked() || s.summary.lab || s.room.engine != GameEngine::StarveJit {
+                    return;
+                }
+                s.room.tuning = match id {
+                    "balanced" => Tuning::Balanced,
+                    "compact" => Tuning::Compact,
+                    "standard" => Tuning::Standard,
+                    _ => return,
+                };
+                s.dirty = s.creating || !s.summary.rooms.iter().any(|old| old == &s.room);
+            });
+            draw()
+        }
         "set-engine" => {
             state(|s| {
                 if s.locked() {
@@ -1000,8 +998,23 @@ pub fn click(act: &str, id: &str) {
             modal("mod", id);
             load_options()
         }
+        "mod-page" | "option-page" => {
+            let page = id.parse::<usize>().unwrap_or_default();
+            let options = act == "option-page";
+            state(|s| {
+                if options {
+                    s.option_page = page
+                } else {
+                    s.mod_page = page
+                }
+            });
+            views::replace_results(options)
+        }
         "mod-filter" => {
-            state(|s| s.mod_filter = id.parse::<usize>().unwrap_or(0).min(3));
+            state(|s| {
+                s.mod_filter = id.parse::<usize>().unwrap_or(0).min(3);
+                s.mod_page = 0;
+            });
             draw();
         }
         "mod-view" => {
@@ -1048,6 +1061,7 @@ pub fn click(act: &str, id: &str) {
                 s.drawer = false;
                 s.clear_dialog();
                 s.route = if act == "world" { "world" } else { id }.into();
+                s.last_poll = 0.;
                 s.tab = 0;
                 s.world = if act == "world" {
                     id.parse::<usize>().unwrap_or_default().min(1)
@@ -1056,7 +1070,13 @@ pub fn click(act: &str, id: &str) {
                 };
             });
             win().scroll_to_with_x_and_y(0., 0.);
-            if id == "access" {
+            if id == "logs" {
+                let (room, serial) = state(|s| (s.room.id, s.serial));
+                task(async move {
+                    update(room, serial).await?;
+                    Ok(String::new())
+                })
+            } else if id == "access" {
                 task(async {
                     load_keys().await?;
                     Ok(String::new())
@@ -1113,6 +1133,7 @@ pub fn click(act: &str, id: &str) {
             draw()
         }
         "store" => save(),
+        "store-start" if state(|s| s.owner() && s.dirty && !s.active()) => save_room(true),
         "import" => {
             if let Some(n) = doc().get_element_by_id("file") {
                 if let Some(i) = n.dyn_ref::<HtmlInputElement>() {

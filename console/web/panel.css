@@ -550,3 +550,34 @@ fieldset{border:0;padding:0;min-inline-size:0}
 .steam-download p{margin-top:6px}
 .camp-tls{font-size:12px}
 @media(max-width:620px){.steam-presets button{font-size:12px;padding:5px 7px}.steam-presets{gap:1px}.steam-select{gap:6px 10px}}
+/* Room diagnostics and per-room resource profiles */
+.net-panel{margin-top:16px;padding:14px 18px}
+.public-draft{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;line-height:1.6;background:var(--pale);color:var(--strong);border-radius:10px;padding:12px 15px;font-size:13px}
+.net-summary,.net-binding span,.net-actions,.mod-pager{display:flex;align-items:center;gap:12px}
+.net-symbol{display:grid;place-items:center;flex:none;width:35px;height:35px;border-radius:11px;color:var(--primary);background:var(--pale)}
+.net-copy{flex:1;display:flex;align-items:baseline;gap:8px 18px;flex-wrap:wrap}
+.net-copy strong,.net-summary .btn{white-space:nowrap}
+.net-copy p,.net-help,.tuning-note{font-size:13px;color:var(--sub);line-height:1.65}
+.net-rows{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:10px;margin:16px 0 12px}
+.net-binding{display:grid;grid-template-columns:1fr auto;gap:10px;background:var(--bg);border-radius:10px;padding:14px}
+.net-binding span{gap:6px;font-weight:600}
+.net-binding strong{grid-column:1/-1;font-size:13px;font-weight:500;color:var(--sub)}
+.net-binding code{font-size:13px;align-self:center;color:var(--sub)}
+.net-binding .ok{color:var(--primary)}.net-binding .bad,.net-alert{color:var(--red)}
+.net-help ol{padding-left:20px;margin:8px 0}.net-help li{margin:3px 0}
+.net-actions,.mod-pager{justify-content:flex-end;flex-wrap:wrap;margin-top:12px;gap:8px}
+.mod-pager{margin:0 0 12px;justify-content:flex-start}.mod-pager small{margin-right:auto}
+#mod-results,#option-results{min-width:0}
+.tuning-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.tuning-grid .sj-choice[aria-pressed=true]{background:#eff8f3;border-color:#459376;box-shadow:inset 0 0 0 1px #459376}
+.tuning-grid [aria-pressed=true] .sj-check{background:var(--primary);border-color:var(--primary);color:white}
+.tuning-note{margin-top:12px}.savebar .row{flex-wrap:wrap;justify-content:flex-end}
+@media(max-width:1030px){.tuning-grid{grid-template-columns:1fr}.net-copy{display:grid;gap:3px}}
+@media(max-width:660px){
+  .net-panel{margin-top:12px;padding:13px}.net-summary{gap:8px}.net-symbol{display:none}
+  .net-actions .btn{font-size:12px;padding:5px 9px}.net-rows{grid-template-columns:1fr;gap:6px}
+  .net-binding{grid-template-columns:1fr auto auto;padding:10px;font-size:12px;gap:6px}
+  .net-binding code,.net-binding strong{font-size:12px;grid-column:auto}
+  .savebar .row{gap:5px}.savebar .btn{padding:0 8px}.savebar:has(#save-start) .ico{display:none}
+  .net-copy p,.net-help{font-size:12px}
+}

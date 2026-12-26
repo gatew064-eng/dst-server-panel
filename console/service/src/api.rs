@@ -86,11 +86,31 @@ async fn write<T: Serialize + Send + 'static>(
     .map_err(bad)?;
     data(v)
 }
-async fn state(State(s): State<App>, h: HeaderMap) -> Http {
+#[derive(serde::Deserialize)]
+struct StateQuery {
+    focus: Option<u32>,
+}
+async fn state(State(s): State<App>, Query(query): Query<StateQuery>, h: HeaderMap) -> Http {
     let user = access(&s, &h)?;
+    tokio::task::spawn_blocking(move || summary(&s, user, query.focus))
+        .await
+        .map_err(bad)?
+}
+fn summary(s: &Server, user: MemberKey, focus: Option<u32>) -> Http {
     let p = &s.dir;
-    let mut rows = p.list(false).map_err(bad)?;
-    rows.retain(|r| scoped(&user, r.id));
+    let visible = |id| scoped(&user, id);
+    let (rows, room_index) = if focus.is_some() {
+        p.focused(focus, visible, false).map_err(bad)?
+    } else {
+        (p.list_scoped(false, visible).map_err(bad)?, vec![])
+    };
+    let (archived, archive_index) = if user.role != "owner" {
+        (vec![], vec![])
+    } else if focus.is_some() {
+        p.focused(None, visible, true).map_err(bad)?
+    } else {
+        (p.list(true).map_err(bad)?, vec![])
+    };
     let mut backups = std::collections::BTreeMap::new();
     if user.role == "owner" {
         for r in &rows {
@@ -122,6 +142,8 @@ async fn state(State(s): State<App>, h: HeaderMap) -> Http {
             }
         },
         rooms: rows,
+        room_index,
+        archive_index,
         active: s
             .runtime
             .active()
@@ -138,11 +160,7 @@ async fn state(State(s): State<App>, h: HeaderMap) -> Http {
             .err()
             .map(|e| e.to_string())
             .unwrap_or_default(),
-        archived: if user.role == "owner" {
-            p.list(true).map_err(bad)?
-        } else {
-            vec![]
-        },
+        archived,
         suggested_id: p.next_id().map_err(bad)?,
         account: user.name,
         role: user.role,
@@ -151,11 +169,23 @@ async fn state(State(s): State<App>, h: HeaderMap) -> Http {
     };
     data(Ok(summary))
 }
-async fn status(State(s): State<App>, Path(id): Path<u32>, h: HeaderMap) -> Http {
+#[derive(serde::Deserialize)]
+struct StatusQuery {
+    view: Option<String>,
+}
+async fn status(
+    State(s): State<App>,
+    Path(id): Path<u32>,
+    Query(query): Query<StatusQuery>,
+    h: HeaderMap,
+) -> Http {
     if !scoped(&access(&s, &h)?, id) {
         return Err(denied());
     }
-    s.dir.read(id, false).map_err(bad)?;
+    // A status poll needs no game settings or mod configuration.
+    if !s.dir.conf(id, false).is_file() {
+        return Err(bad("房间不存在或已经归档"));
+    }
     let mut st = s.runtime.status(id);
     if !st.active && st.shards.is_empty() {
         if let Ok(raw) = fs::read(s.dir.root.join("logs").join(format!("{id}.json"))) {
@@ -166,7 +196,36 @@ async fn status(State(s): State<App>, Path(id): Path<u32>, h: HeaderMap) -> Http
             }
         }
     }
-    data(Ok(st))
+    data(Ok(if query.view.as_deref() == Some("live") {
+        st.without_logs()
+    } else {
+        st
+    }))
+}
+async fn sockets(State(s): State<App>, Path(id): Path<u32>, h: HeaderMap) -> Http {
+    if !scoped(&access(&s, &h)?, id) {
+        return Err(denied());
+    }
+    let status = s.runtime.status(id);
+    if !status.active {
+        return Err(bad("请在房间启动后检查游戏端口"));
+    }
+    // Only inspect the children of this room. No client-provided PID, IP or port.
+    let checks = tokio::task::spawn_blocking(move || {
+        status
+            .shards
+            .iter()
+            .filter(|sh| sh.pid != 0 && sh.game_port != 0)
+            .map(|sh| SocketCheck {
+                pid: sh.pid,
+                port: sh.game_port,
+                binding: crate::resources::binding(sh.pid, sh.game_port),
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(bad)?;
+    data(Ok(checks))
 }
 async fn repair(State(s): State<App>, h: HeaderMap) -> Http {
     owner(&s, &h)?;
@@ -234,11 +293,17 @@ async fn action(
         if a.op == "stop" {
             let _ = p.jobs.cancel(Some(id));
         }
-        let r = p.read(id, a.op == "unarchive")?;
+        if !p.conf(id, a.op == "unarchive").is_file() {
+            return Err("房间不存在或已经归档".into());
+        }
         let live = s.runtime.status(id).active;
         let mut target = id;
         let msg = match a.op.as_str() {
             "start" => {
+                let r = p.read(id, false)?;
+                if !a.text.is_empty() && a.text.parse::<u64>().ok() != Some(r.revision) {
+                    return Err("房间已被其他管理员更改，请刷新核对后再启动".into());
+                }
                 s.runtime.start(p, r)?;
                 "正在启动房间"
             }
@@ -247,6 +312,7 @@ async fn action(
                 "已复制配置，使用新的默认端口和密钥"
             }
             "backup" if !live => {
+                let r = p.read(id, false)?;
                 p.backup(&r, &a.text)?;
                 "配置和已有存档已备份"
             }
@@ -255,12 +321,14 @@ async fn action(
                 "已恢复为新房间，原房间未改动"
             }
             "archive" if !live => {
+                p.read(id, false)?;
                 p.archive(id, false)?;
                 s.runtime.forget(id);
                 target = 0;
                 "已归档，配置和存档已保留"
             }
             "unarchive" => {
+                p.read(id, true)?;
                 p.archive(id, true)?;
                 "已从归档中恢复房间"
             }
@@ -443,6 +511,7 @@ pub fn router() -> Router<App> {
         .route("/api/maintenance/{id}", post(maintain))
         .route("/api/engine/repair", post(repair))
         .route("/api/status/{id}", get(status))
+        .route("/api/sockets/{id}", get(sockets))
         .route("/api/save", post(save))
         .route("/api/action/{id}", post(action))
         .route("/api/import", post(upload))

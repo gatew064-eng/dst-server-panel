@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -18,8 +19,10 @@ pub struct Mod {
     pub name: String,
     pub master: bool,
     pub caves: bool,
-    pub config: BTreeMap<String, serde_json::Value>,
-    pub cave_config: Option<BTreeMap<String, serde_json::Value>>,
+    // Edits replace one immutable map. Copying a room draft shares the
+    // unmodified JSON trees without changing the saved JSON schema.
+    pub config: Arc<BTreeMap<String, serde_json::Value>>,
+    pub cave_config: Option<Arc<BTreeMap<String, serde_json::Value>>>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -63,6 +66,11 @@ pub struct Room {
     // Legacy profiles missing this field stay on the official engine.
     #[serde(default)]
     pub engine: GameEngine,
+    // Missing in pre-2.0 rooms. A panel upgrade must not change game policy.
+    #[serde(default)]
+    pub tuning: Tuning,
+    #[serde(default)]
+    pub split_threads: bool,
     pub seeded: bool,
     pub memory: u32,
     pub cores: u8,
@@ -72,6 +80,30 @@ pub struct Room {
     pub auto_mods: bool,
 }
 pub const SJ_VERSION: &str = "1.2.12";
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Tuning {
+    #[default]
+    Standard,
+    Balanced,
+    Compact,
+}
+impl Tuning {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "引擎默认",
+            Self::Balanced => "双核均衡",
+            Self::Compact => "多模组省内存",
+        }
+    }
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Standard => "保留 StarveJIT 的默认编译和分配策略。旧房间升级后沿用此项。",
+            Self::Balanced => "每帧编译预算 2.5 ms，减少集中编译。每分片保留 16 MiB 预留池。适合先在双核主机试用。",
+            Self::Compact => "编译预算 2 ms，预留池 8 MiB，方法 JIT 代码池上限 64 MiB。优先回收空闲内存，可能增加重新分配和预热开销。",
+        }
+    }
+}
 pub const SJ_BUILDS: &[&str] = &["768999", "768736", "768513", "765779"];
 pub const SJ_LIBS: [&str; 2] = ["libstarvejit_dst.so", "libstarvejit.so"];
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -199,6 +231,8 @@ impl Room {
             token: String::new(),
             shard_key: String::new(),
             engine: GameEngine::StarveJit,
+            tuning: Tuning::Standard,
+            split_threads: false,
             seeded: false,
             memory: 4096,
             cores: 2,
@@ -224,7 +258,10 @@ impl Room {
         x
     }
     pub fn masked(&self) -> Self {
-        let mut r = self.clone();
+        self.clone().into_masked()
+    }
+    pub fn into_masked(self) -> Self {
+        let mut r = self;
         for s in [&mut r.password, &mut r.token, &mut r.shard_key] {
             if !s.is_empty() {
                 *s = REDACT.into()
@@ -255,7 +292,7 @@ impl Room {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Player {
     pub name: String,
@@ -263,7 +300,7 @@ pub struct Player {
     pub prefab: String,
     pub world: String,
 }
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Shard {
     pub name: String,
@@ -272,8 +309,16 @@ pub struct Shard {
     pub pss: f64,
     pub cpu: f64,
     pub main: f64,
+    pub cpu_sampled: bool,
     pub players: Vec<Player>,
-    pub logs: Vec<String>,
+    #[serde(skip_serializing_if = "empty_logs")]
+    pub logs: Arc<Vec<String>>,
+    pub game_port: u16,
+    pub registered: bool,
+    pub private_mib: f64,
+    pub swap_mib: f64,
+    pub lua_mib: Option<f64>,
+    pub memory_at: u64,
     pub engine: LoadState,
     pub detected_build: String,
     pub engine_note: String,
@@ -281,7 +326,25 @@ pub struct Shard {
     pub paused: bool,
     pub days: Option<u32>,
 }
+fn empty_logs(lines: &[String]) -> bool {
+    lines.is_empty()
+}
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Binding {
+    #[default]
+    Unknown,
+    Unbound,
+    Local,
+    Bound,
+}
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SocketCheck {
+    pub pid: u32,
+    pub port: u16,
+    pub binding: Binding,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Status {
     pub room: u32,
@@ -295,9 +358,19 @@ pub struct Status {
     pub version: String,
     pub compatibility: String,
     pub active: bool,
+    pub tuning: Tuning,
+    pub placement: String,
     pub last_save: Option<u64>,
 }
 impl Status {
+    pub fn without_logs(mut self) -> Self {
+        for shard in &mut self.shards {
+            if !shard.logs.is_empty() {
+                shard.logs = Arc::default();
+            }
+        }
+        self
+    }
     pub fn stopped(id: u32) -> Self {
         Self {
             room: id,
@@ -315,6 +388,28 @@ pub struct Backup {
     pub bytes: u64,
     pub label: String,
 }
+/// List entries have no editable world data. Selecting a room fetches its
+/// full draft; an index row can never be submitted by the browser as a Room.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoomEntry {
+    pub id: u32,
+    pub name: String,
+    pub mode: String,
+    pub players: u8,
+    pub caves: bool,
+}
+impl From<&Room> for RoomEntry {
+    fn from(r: &Room) -> Self {
+        Self {
+            id: r.id,
+            name: r.name.clone(),
+            mode: r.mode.clone(),
+            players: r.players,
+            caves: r.caves,
+        }
+    }
+}
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Summary {
@@ -323,6 +418,10 @@ pub struct Summary {
     pub location: String,
     pub version: String,
     pub rooms: Vec<Room>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub room_index: Vec<RoomEntry>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub archive_index: Vec<RoomEntry>,
     pub active: Vec<u32>,
     pub backups: BTreeMap<u32, Vec<Backup>>,
     pub supported_mods: Vec<String>,

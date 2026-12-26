@@ -60,6 +60,9 @@ pub(super) fn form(s: &Page) -> Markup {
                 div.row{
                     button.btn.quiet type="button" id="undo" data-act="undo" disabled[!s.dirty||s.busy]{(if s.creating{"取消创建"}else{"放弃修改"})}
                     button.btn.primary type="button" id="save" data-act="store" disabled[!s.dirty||s.busy]{(icon("save"))(if s.creating{"创建房间"}else{"保存配置"})}
+                    @if s.summary.ready && !s.summary.maintenance.busy && !s.summary.package.blocked(s.room.engine) {
+                        button.btn type="button" id="save-start" data-act="store-start" disabled[!s.dirty||s.busy]{(icon("play"))"保存并启动"}
+                    }
                 }
             }
         }
@@ -98,6 +101,24 @@ fn engine(s: &Page) -> Markup {
                     }
                 }
             }
+            @if current==GameEngine::StarveJit && !s.summary.lab {
+                div.block{
+                    (title("主机资源策略","停服后选择并保存，下次启动应用到地面和洞穴。保留游戏逻辑、模组和网络频率。"))
+                    div.tuning-grid{
+                        @for (choice,key) in [(Tuning::Standard,"standard"),(Tuning::Balanced,"balanced"),(Tuning::Compact,"compact")] {
+                            button type="button" class="sj-choice" data-act="set-tuning" data-id=(key) aria-pressed=(s.room.tuning==choice) disabled[locked]{
+                                span.sj-title{strong{(choice.label())} span{(choice.description())}}
+                                span.sj-check{@if s.room.tuning==choice{(icon("check"))}}
+                            }
+                        }
+                    }
+                    p.tuning-note{"预算只针对机器码编译。预留量和上限不代表实际节省量。如出现预热变慢或卡顿，停服后切回引擎默认。"}
+                    @if s.room.caves {
+                        (setting("分开地面与洞穴主线程","可选。仅在两个分片都就绪且恰好可用两颗逻辑 CPU 时生效。负载不均时可能更慢，默认由系统调度。","split_threads",s.room.split_threads))
+                        @if s.status.active && !s.status.placement.is_empty() {p.tuning-note{(&s.status.placement)}}
+                    }
+                }
+            }
             div.block{
                 (title("分片状态","仅在收到对应进程的加载回执后标记 JIT 已开启。"))
                 div.sj-list{
@@ -111,11 +132,18 @@ fn engine(s: &Page) -> Markup {
                                 @if let Some(a)=shard{
                                     @if !a.engine_note.is_empty(){p{(&a.engine_note)}}
                                     @if a.native_opts && a.engine==LoadState::Enabled {p{"收到原生优化模块的启动日志"}}
+                                    @if a.memory_at>0 {
+                                        p{(format!("PSS {:.1} MiB · 私有 {:.1} MiB · 换出 {:.1} MiB",a.pss,a.private_mib,a.swap_mib))}
+                                        p{(if let Some(mib)=a.lua_mib {format!("Lua 堆 {mib:.1} MiB")}else{"Lua 堆未报告".into()}) " · 内存采样 " (clock(a.memory_at))}
+                                    }
                                 }
                             }
                             @if let Some(a)=shard {small{"PID "(a.pid)}} @else {small{(current.label())}}
                         }
                     }
+                }
+                @if s.status.active {
+                    p.tuning-note{"Lua 堆包含于进程内存，不能与 PSS 相加。私有内存也包含游戏和引擎的数据，不能用来单独计算某个模组的开销。"}
                 }
             }
             div.block{
@@ -166,6 +194,12 @@ fn room(s: &Page) -> Markup {
                 1=>{
                     div.block{
                         (title("连接设置",""))
+                        @if !s.summary.lab && (r.offline||r.lan) && !s.locked() {
+                            div.public-draft{
+                                span{"准备让朋友从公网加入？同时关闭离线模式和仅局域网，保存后生效。"}
+                                (button("public-draft","","","切换到公网模式","small",false))
+                            }
+                        }
                         @if s.summary.lab{(hint("本机镜像没有外部网卡，始终离线运行。这里的联网选项用于导出和部署至原生 Ubuntu。",false))}
                         (setting("离线模式","联网开服需要 Klei 令牌","offline",r.offline))
                         (setting("仅局域网","不在公共房间列表展示","lan",r.lan))

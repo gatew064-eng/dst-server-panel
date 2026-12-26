@@ -284,8 +284,9 @@ fn source(layout: &Layout, id: &str, relative: &str) -> Option<String> {
 }
 pub fn options(layout: &Layout, id: &str, locale: &str) -> Any<camp_core::ModSheet> {
     use crate::options_vm::{self, Input};
-    use crate::{catalog, storage};
+    use crate::storage;
     use camp_core::ModSheet;
+    use sha2::{Digest, Sha256};
     use std::sync::Mutex;
     static GATE: Mutex<()> = Mutex::new(());
     if !workshop_id(id) {
@@ -309,12 +310,15 @@ pub fn options(layout: &Layout, id: &str, locale: &str) -> Any<camp_core::ModShe
             _ => "zh",
         }
         .into(),
-        code,
+        code: code.into(),
         modules: Default::default(),
     };
     payload.collect(|name| source(layout, id, name));
-    let bytes = serde_json::to_vec(&payload)?;
-    let hash = format!("{}-3-{}", env!("CARGO_PKG_VERSION"), catalog::hash(&bytes));
+    // Hash the same bytes as the worker protocol, without keeping a second
+    // encoded copy in memory when this schema is already on disk.
+    let mut digest = Sha256::new();
+    serde_json::to_writer(&mut digest, &payload)?;
+    let hash = format!("{}-3-{:x}", env!("CARGO_PKG_VERSION"), digest.finalize());
     let root = layout.root.join("option-cache-v12");
     let path = root.join(format!("{id}-{}.json", payload.locale));
     if !root.is_symlink()
@@ -333,7 +337,9 @@ pub fn options(layout: &Layout, id: &str, locale: &str) -> Any<camp_core::ModShe
             }
         }
     }
-    let extracted = options_vm::inspect(&bytes);
+    let bytes = serde_json::to_vec(&payload)?;
+    drop(payload.modules);
+    let extracted = options_vm::inspect(bytes);
     let mut sheet = extracted.unwrap_or_else(|| ModSheet {
         source: "fallback".into(),
         note: "动态解析超时或受限，已尝试读取静态配置。".into(),
@@ -341,8 +347,10 @@ pub fn options(layout: &Layout, id: &str, locale: &str) -> Any<camp_core::ModShe
     });
     if sheet.source != "dynamic" {
         let mut static_count = 0;
+        let mut known: std::collections::BTreeSet<_> =
+            sheet.options.iter().map(|v| v.key.clone()).collect();
         for item in parse(&payload.code) {
-            if !sheet.options.iter().any(|v| v.key == item.key) {
+            if known.insert(item.key.clone()) {
                 sheet.options.push(item);
                 static_count += 1;
             }

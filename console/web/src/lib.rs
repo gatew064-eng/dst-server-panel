@@ -33,6 +33,10 @@ pub(crate) struct Page {
     creating: bool,
     busy: bool,
     polling: bool,
+    last_poll: f64,
+    network_open: bool,
+    sockets: Vec<SocketCheck>,
+    checked_at: u64,
     unavailable: bool,
     drawer: bool,
     status: Status,
@@ -53,8 +57,10 @@ pub(crate) struct Page {
     shop_message: String,
     option_search: String,
     option_group: String,
+    option_page: usize,
     mod_search: String,
     mod_filter: usize,
+    mod_page: usize,
     mod_compact: bool,
     mod_id: String,
     mod_name: String,
@@ -96,10 +102,15 @@ impl Page {
             .cloned()
             .unwrap_or_else(|| Room::new(0));
         let new = r.id;
+        self.network_open = false;
+        self.sockets.clear();
+        self.checked_at = 0;
+        self.last_poll = 0.;
         if new != self.status.room {
             self.shop_open = false;
             self.mod_search.clear();
             self.mod_filter = 0;
+            self.mod_page = 0;
             self.status = Status::stopped(new);
             self.samples.clear();
         }
@@ -121,21 +132,35 @@ impl Page {
         self.title.clear();
         self.role.clear();
         self.action.clear();
-        self.options.clear();
+        self.options = Vec::new();
         self.option_search.clear();
         self.option_group.clear();
+        self.option_page = 0;
         self.mod_advanced = false;
         self.parameter = None;
         self.options_state.clear();
         self.mod_id.clear();
         self.mod_name.clear();
-        self.mod_body.clear();
+        self.mod_body = String::new();
         self.selection.clear();
         self.aux.clear();
-        self.preview.clear();
+        self.preview = String::new();
         self.group.clear();
     }
     fn ingest(&mut self, v: Status) {
+        if !v.active
+            || self.status.room != v.room
+            || self.status.uptime > v.uptime
+            || self
+                .status
+                .shards
+                .iter()
+                .map(|sh| sh.pid)
+                .ne(v.shards.iter().map(|sh| sh.pid))
+        {
+            self.sockets.clear();
+            self.checked_at = 0;
+        }
         let mut sum = [0., 0., 0.];
         for s in &v.shards {
             sum[0] += s.cpu;
@@ -189,6 +214,17 @@ fn remember(k: &str, value: &str) {
         };
     }
 }
+fn freeze_fields(d: &Document) {
+    if let Ok(all) =
+        d.query_selector_all("fieldset.frozen :is(input:not([data-input=mod_search]):not([data-input=shop_term]),select:not([data-input=shop_sort]),textarea,button:not(.tabs button):not([data-act=mod-filter]):not([data-act=mod-view]):not([data-act=mod-page]):not([data-act^=shop-]))")
+    {
+        for n in 0..all.length() {
+            if let Some(el) = all.item(n).and_then(|v| v.dyn_into::<Element>().ok()) {
+                let _ = el.set_attribute("disabled", "");
+            }
+        }
+    }
+}
 fn draw() {
     let d = doc();
     let previous = d
@@ -205,15 +241,7 @@ fn draw() {
     if let Some(root) = d.get_element_by_id("app") {
         root.set_inner_html(&html)
     }
-    if let Ok(all) =
-        d.query_selector_all("fieldset.frozen :is(input:not([data-input=mod_search]):not([data-input=shop_term]),select:not([data-input=shop_sort]),textarea,button:not(.tabs button):not([data-act=mod-filter]):not([data-act=mod-view]):not([data-act^=shop-]))")
-    {
-        for n in 0..all.length() {
-            if let Some(el) = all.item(n).and_then(|v| v.dyn_into::<Element>().ok()) {
-                let _ = el.set_attribute("disabled", "");
-            }
-        }
-    }
+    freeze_fields(&d);
     if let Some(log) = d.get_element_by_id("log") {
         if let Some((at, false)) = old_log {
             log.set_scroll_top(at)
@@ -339,21 +367,27 @@ async fn send<T: DeserializeOwned>(path: &str, v: &impl Serialize) -> Web<T> {
     let json = serde_json::to_string(v).map_err(|_| "无法编码房间数据")?;
     decode(request(path, Some(json.into())).await?).await
 }
-async fn update(id: u32, serial: u64) -> Web<()> {
+// Only the log viewer needs the two log tails. Old clients can still use
+// the unqualified endpoint to receive the original full status.
+async fn update(id: u32, serial: u64) -> Web<bool> {
     if id == 0 {
-        return Ok(());
+        return Ok(false);
     }
-    let st: Status = read(&format!("status/{id}")).await?;
-    state(|s| {
-        if s.serial == serial && s.room.id == id {
+    let logs = state(|s| s.route == "logs");
+    let suffix = if logs { "" } else { "?view=live" };
+    let st: Status = read(&format!("status/{id}{suffix}")).await?;
+    Ok(state(|s| {
+        if s.serial == serial && s.room.id == id && (logs || s.route != "logs") {
+            let metrics_only =
+                s.route == "overview" && !s.unavailable && views::same_overview(&s.status, &st);
             s.ingest(st);
-            s.unavailable = false
+            return metrics_only;
         }
-    });
-    Ok(())
+        false
+    }))
 }
 async fn reload(id: u32, route: &str) -> Web<()> {
-    let summary: Summary = read("state").await?;
+    let summary: Summary = read(&format!("state?focus={id}")).await?;
     let (id, seq) = state(|s| {
         s.auth = true;
         s.loading = false;
@@ -456,7 +490,16 @@ fn execute(id: u32, act: Action) {
             "restore" | "clone" => "settings",
             _ => &route,
         };
-        reload(target, next).await?;
+        if matches!(
+            act.op.as_str(),
+            "players" | "save" | "announce" | "kick" | "stop-shard" | "start-shard"
+        ) && state(|s| s.room.id == target)
+        {
+            let seq = state(|s| s.serial);
+            update(target, seq).await?;
+        } else {
+            reload(target, next).await?;
+        }
         if act.op == "unarchive" {
             state(|s| s.show_archived = false)
         }
@@ -464,6 +507,9 @@ fn execute(id: u32, act: Action) {
     })
 }
 fn save() {
+    save_room(false)
+}
+fn save_room(start: bool) {
     let (r, route) = state(|s| (s.room.clone(), s.route.clone()));
     if let Err(e) = validate_room(&r) {
         toast(e, true);
@@ -471,6 +517,18 @@ fn save() {
     }
     task(async move {
         let saved: Room = send("save", &r).await?;
+        if start {
+            // Start with the exact revision we just wrote. A concurrent edit
+            // must not silently start somebody else's configuration.
+            let mut action = Action::named("start");
+            action.text = saved.revision.to_string();
+            let started: Web<Value> = send(&format!("action/{}", saved.id), &action).await;
+            reload(saved.id, "overview")
+                .await
+                .map_err(|e| format!("配置已保存，请刷新确认房间状态 · {e}"))?;
+            started.map_err(|e| format!("配置已保存，未能确认启动 · {e}"))?;
+            return Ok("配置已保存，正在启动房间".into());
+        }
         let next = if r.id == 0 { "overview" } else { &route };
         let (tab, world) = state(|s| (s.tab, s.world));
         reload(saved.id, next).await?;
@@ -483,7 +541,7 @@ fn save() {
         Ok(if r.id == 0 {
             "房间已创建"
         } else {
-            "配置已写入房间目录"
+            "配置已保存，房间仍处于停止状态"
         }
         .into())
     })
@@ -567,6 +625,21 @@ async fn reconnect_panel(id: u32) {
     state(|s| s.polling = false);
     draw()
 }
+fn inspect_network() {
+    let (id, serial) = state(|s| (s.room.id, s.serial));
+    task(async move {
+        update(id, serial).await?;
+        let checks: Vec<SocketCheck> = read(&format!("sockets/{id}")).await?;
+        state(|s| {
+            if s.room.id == id && s.serial == serial {
+                s.sockets = checks;
+                s.network_open = true;
+                s.checked_at = (js_sys::Date::now() / 1000.) as u64;
+            }
+        });
+        Ok(String::new())
+    });
+}
 fn poll() {
     if doc().hidden() {
         return;
@@ -593,6 +666,34 @@ fn poll() {
         {
             return None;
         }
+        // The foreground timer runs every 3.2 s. Jobs and transitions keep
+        // full cadence, idle rooms and static pages skip redundant requests.
+        let now = js_sys::Date::now();
+        let interval = if s.panel_switch
+            || s.unavailable
+            || s.summary.maintenance.busy
+            || matches!(s.status.phase.as_str(), "starting" | "stopping")
+            || s.route == "logs"
+        {
+            0.
+        } else if !s.active() && s.route != "updates" {
+            15000.
+        } else if !matches!(s.route.as_str(), "overview" | "players" | "updates")
+            || (s.active()
+                && s.status
+                    .shards
+                    .iter()
+                    .filter(|a| a.pid != 0)
+                    .all(|a| a.paused && a.players.is_empty()))
+        {
+            9000.
+        } else {
+            0.
+        };
+        if now >= s.last_poll && now - s.last_poll < interval {
+            return None;
+        }
+        s.last_poll = now;
         s.polling = true;
         Some((s.room.id, s.serial, s.active()))
     });
@@ -653,7 +754,7 @@ fn poll() {
                     && !s.busy
             });
             if reload_summary {
-                if let Ok(summary) = read::<Summary>("state").await {
+                if let Ok(summary) = read::<Summary>(&format!("state?focus={id}")).await {
                     state(|s| {
                         if s.serial == seq && !s.dirty {
                             if let Some(saved) = summary
@@ -677,7 +778,8 @@ fn poll() {
                 }
                 let changed = s.unavailable != res.is_err();
                 s.unavailable = res.is_err();
-                ((s.route != "mods" && (prev || s.active()))
+                ((matches!(s.route.as_str(), "overview" | "logs" | "engine" | "players")
+                    && (prev || s.active()))
                     || (prev != s.active())
                     || changed
                     || job_changed)
@@ -689,7 +791,14 @@ fn poll() {
                         matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
                     }))
             {
-                draw()
+                if !(matches!(res, Ok(true))
+                    && !job_changed
+                    && !reload_summary
+                    && state(|s| s.route == "overview")
+                    && views::patch_metrics())
+                {
+                    draw()
+                }
             }
         });
     }
@@ -761,6 +870,12 @@ pub fn start() -> Result<(), JsValue> {
         {
             e.prevent_default();
             save()
+        }
+    })?;
+    listener("visibilitychange", |_| {
+        if !doc().hidden() {
+            state(|s| s.last_poll = 0.);
+            poll()
         }
     })?;
     let timer = Closure::wrap(Box::new(poll) as Box<dyn FnMut()>);

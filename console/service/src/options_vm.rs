@@ -8,14 +8,15 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io::{Read, Write},
     process::{Command, Stdio},
+    rc::Rc,
     time::{Duration, Instant},
 };
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Input {
     pub id: String,
     pub locale: String,
-    pub code: String,
-    pub modules: BTreeMap<String, String>,
+    pub code: Rc<String>,
+    pub modules: BTreeMap<String, Rc<String>>,
 }
 
 impl Input {
@@ -69,6 +70,7 @@ impl Input {
                             continue;
                         }
                         bytes += s.len();
+                        let s = Rc::new(s);
                         queue.push(s.clone());
                         self.modules.insert(id.into(), s);
                     }
@@ -79,7 +81,7 @@ impl Input {
 }
 const IN: u64 = 6 << 20;
 const OUT: u64 = 2 << 20;
-pub fn inspect(payload: &[u8]) -> Option<ModSheet> {
+pub fn inspect(payload: Vec<u8>) -> Option<ModSheet> {
     if payload.len() > IN as usize {
         return None;
     }
@@ -98,14 +100,14 @@ pub fn inspect(payload: &[u8]) -> Option<ModSheet> {
         }
     }
     let mut child = cmd.spawn().ok()?;
-    let data = payload.to_vec();
     let mut stdin = child.stdin.take()?;
     let mut stdout = child.stdout.take()?.take(OUT + 1);
     // Drain concurrently so a large schema cannot block on the pipe.
     let io = std::thread::Builder::new()
         .name("camp-option-pipe".into())
         .spawn(move || {
-            stdin.write_all(&data).ok()?;
+            stdin.write_all(&payload).ok()?;
+            drop(payload);
             drop(stdin);
             let mut out = vec![];
             stdout.read_to_end(&mut out).ok()?;
@@ -178,6 +180,7 @@ pub fn worker() -> bool {
     let Ok(input) = serde_json::from_slice::<Input>(&bytes) else {
         return false;
     };
+    drop(bytes);
     if !workshop_id(&input.id) || input.modules.len() > 12 {
         return false;
     }

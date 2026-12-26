@@ -7,6 +7,41 @@ use std::{
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn room_index_filters_before_loading_and_only_one_draft_is_editable() {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("camp-index-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(root.join("state")).unwrap();
+        let layout = crate::Layout {
+            root: root.clone(),
+            vm: Default::default(),
+            bin: Default::default(),
+            game: Default::default(),
+            jobs: Default::default(),
+        };
+        for id in 1..=3 {
+            let config = serde_json::json!({"id":id,"name":format!("Test {id}"),"players":4,"caves":true,"mods":[{"id":"1000001","master":true,"config":{"nested":[1,2,3]}}]});
+            fs::write(layout.conf(id, false), serde_json::to_vec(&config).unwrap()).unwrap();
+        }
+        let (selected, index) = layout.focused(Some(3), |id| id != 2, false).unwrap();
+        assert_eq!(index.iter().map(|e| e.id).collect::<Vec<_>>(), [1, 3]);
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].id, 3);
+        assert_eq!(selected[0].mods[0].config["nested"][2], 3);
+        assert_eq!(
+            layout.focused(Some(2), |id| id == 1, false).unwrap().0[0].id,
+            1
+        );
+        for id in 1..=3 {
+            fs::remove_file(layout.conf(id, false)).unwrap();
+        }
+        fs::remove_dir(root.join("state")).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
+}
 pub fn random() -> Any<String> {
     let mut bytes = [0u8; 24];
     getrandom::getrandom(&mut bytes).map_err(|_| "系统随机数不可用")?;
@@ -189,8 +224,8 @@ impl Layout {
         }
         Ok(r)
     }
-    pub fn list(&self, archived: bool) -> Any<Vec<Room>> {
-        let mut rooms = Vec::new();
+    fn room_ids(&self, archived: bool) -> Any<Vec<u32>> {
+        let mut ids = Vec::new();
         for entry in fs::read_dir(self.root.join(if archived { "archived" } else { "state" }))? {
             let path = entry?.path();
             if path.extension().is_some_and(|ext| ext == "json") {
@@ -199,19 +234,60 @@ impl Layout {
                     .and_then(|s| s.to_str())
                     .and_then(|s| s.parse::<u32>().ok())
                 {
-                    rooms.push(self.read(id, archived)?.masked())
+                    ids.push(id)
                 }
             }
         }
-        rooms.sort_by_key(|r| r.id);
-        Ok(rooms)
+        ids.sort_unstable();
+        Ok(ids)
+    }
+    pub fn list_scoped(&self, archived: bool, visible: impl Fn(u32) -> bool) -> Any<Vec<Room>> {
+        self.room_ids(archived)?
+            .into_iter()
+            .filter(|id| visible(*id))
+            .map(|id| self.read(id, archived).map(Room::into_masked))
+            .collect()
+    }
+    pub fn list(&self, archived: bool) -> Any<Vec<Room>> {
+        self.list_scoped(archived, |_| true)
+    }
+    pub fn focused(
+        &self,
+        focus: Option<u32>,
+        visible: impl Fn(u32) -> bool,
+        archived: bool,
+    ) -> Any<(Vec<Room>, Vec<RoomEntry>)> {
+        let ids: Vec<_> = self
+            .room_ids(archived)?
+            .into_iter()
+            .filter(|id| visible(*id))
+            .collect();
+        let selected = focus
+            .filter(|id| ids.contains(id))
+            .or_else(|| ids.first().copied());
+        let mut rows = vec![];
+        let mut index = Vec::with_capacity(ids.len());
+        for id in ids {
+            if !archived && Some(id) == selected {
+                let room = self.read(id, false)?.into_masked();
+                index.push(RoomEntry::from(&room));
+                rows.push(room);
+            } else {
+                let file = std::fs::File::open(self.conf(id, archived))?;
+                let entry: RoomEntry = serde_json::from_reader(std::io::BufReader::new(file))?;
+                if entry.id != id {
+                    return Err("房间编号不一致".into());
+                }
+                index.push(entry);
+            }
+        }
+        Ok((rows, index))
     }
     pub fn next_id(&self) -> Any<u32> {
         let used = self
-            .list(false)?
+            .room_ids(false)?
             .into_iter()
-            .chain(self.list(true)?)
-            .map(|r| r.id)
+            .chain(self.room_ids(true)?)
             .max()
             .unwrap_or(0);
         let mut id = used.checked_add(1).ok_or("编号已耗尽")?;
@@ -284,7 +360,7 @@ impl Layout {
             }
             return Err(e);
         }
-        Ok(r.masked())
+        Ok(r.into_masked())
     }
     pub fn has_save(&self, r: &Room) -> bool {
         if cfg!(windows) {

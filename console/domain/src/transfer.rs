@@ -304,14 +304,14 @@ pub fn mod_table(room: &mut Room, text: &str, i: usize) -> Result<()> {
         let m = &mut mods[idx];
         if i == 0 {
             m.master = enabled;
-            m.config = config;
+            m.config = config.into();
             if room.same_mods {
                 m.caves = enabled;
                 m.cave_config = None
             }
         } else {
             m.caves = enabled;
-            m.cave_config = (config != m.config).then_some(config)
+            m.cave_config = (config != *m.config).then(|| config.into())
         }
     }
     room.mods = mods;

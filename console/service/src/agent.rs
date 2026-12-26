@@ -1,6 +1,9 @@
 //! The offline Ubuntu guest boots directly into this Rust init. No shell or arbitrary RPC.
 mod catalog;
 mod engine;
+mod placement;
+#[allow(dead_code)]
+mod resources;
 use camp_core::*;
 use engine::{Engine, Paths, R};
 use std::{
@@ -184,7 +187,7 @@ fn run() -> R<()> {
     };
     reply(&status)?;
     prepare(&room, &p)?;
-    let mut engine = Engine::begin(p, room)?;
+    let mut engine = Engine::begin(p, &room)?;
     reply(engine.step())?;
     let input = io::stdin();
     let mut last = Instant::now();

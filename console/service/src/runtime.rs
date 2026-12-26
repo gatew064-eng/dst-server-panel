@@ -46,6 +46,10 @@ impl Runtime {
         layout.check_start(&r, &self.active())?;
         let lease = layout.jobs.enter()?;
         layout.sync_files(&r)?;
+        // Linux launches from the files just committed. Backups copy those
+        // files from disk. No game process needs the editor's object graph.
+        #[cfg(target_os = "linux")]
+        let r = crate::resources::launch_room(r);
         let dir = layout.clone();
         let id = r.id;
         let (send, events) = mpsc::sync_channel(20);
@@ -193,14 +197,14 @@ fn native(
         root: layout.root.clone(),
         guest: false,
     };
-    let mut engine = Engine::begin(p, r.clone())?;
+    let mut engine = Engine::begin(p, r)?;
     loop {
         let st = engine.step().clone();
         if !st.active {
             return Ok(st);
         }
         push(st);
-        match events.recv_timeout(std::time::Duration::from_millis(2000)) {
+        match events.recv_timeout(engine.poll_interval()) {
             Ok(a) => {
                 if let Err(e) = engine.command(&a) {
                     let mut s = engine.state.clone();
@@ -210,6 +214,7 @@ fn native(
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 engine.command(&Action::named("stop"))?;
+                thread::sleep(std::time::Duration::from_millis(300));
             }
             _ => {}
         }

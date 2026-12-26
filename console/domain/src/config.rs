@@ -136,7 +136,12 @@ pub fn json_ok(v: &Value, depth: usize) -> bool {
     }
 }
 pub fn quoted(s: &str) -> String {
-    let mut a = String::from("\"");
+    let mut a = String::with_capacity(s.len() + 2);
+    append_quoted(&mut a, s);
+    a
+}
+fn append_quoted(a: &mut String, s: &str) {
+    a.push('"');
     for c in s.chars() {
         match c {
             '"' => a.push_str("\\\""),
@@ -150,25 +155,44 @@ pub fn quoted(s: &str) -> String {
         }
     }
     a.push('"');
-    a
 }
 pub fn lua(v: &Value) -> String {
-    match v {
-        Value::String(s) => quoted(s),
-        Value::Array(a) => format!("{{{}}}", a.iter().map(lua).collect::<Vec<_>>().join(", ")),
-        Value::Object(m) => format!(
-            "{{{}}}",
-            m.iter()
-                .map(|(k, v)| format!("[{}] = {}", quoted(k), lua(v)))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-        Value::Null => "nil".into(),
-        v => v.to_string(),
-    }
+    let mut text = String::new();
+    append_lua(&mut text, v);
+    text
 }
-fn numsets(m: &BTreeMap<String, Value>) -> String {
-    lua(&serde_json::to_value(m).unwrap_or_default())
+fn append_pairs<'a>(text: &mut String, entries: impl IntoIterator<Item = (&'a String, &'a Value)>) {
+    text.push('{');
+    for (index, (key, value)) in entries.into_iter().enumerate() {
+        if index > 0 {
+            text.push_str(", ")
+        }
+        text.push('[');
+        append_quoted(text, key);
+        text.push_str("] = ");
+        append_lua(text, value);
+    }
+    text.push('}');
+}
+fn append_lua(text: &mut String, v: &Value) {
+    match v {
+        Value::String(s) => append_quoted(text, s),
+        Value::Array(a) => {
+            text.push('{');
+            for (index, v) in a.iter().enumerate() {
+                if index > 0 {
+                    text.push_str(", ")
+                }
+                append_lua(text, v);
+            }
+            text.push('}');
+        }
+        Value::Object(m) => append_pairs(text, m),
+        Value::Null => text.push_str("nil"),
+        v => {
+            let _ = write!(text, "{v}");
+        }
+    }
 }
 /// Files contain private values only inside the operator's private data directory.
 pub fn files(r: &Room, local: bool) -> BTreeMap<String, String> {
@@ -207,12 +231,18 @@ pub fn files(r: &Room, local: bool) -> BTreeMap<String, String> {
                     map.insert(k.clone(), Value::String(v.clone()));
                 }
             }
-            result.insert(
-                format!("{n}/leveldataoverride.lua"),
-                format!("return {}\n", numsets(&value)),
-            );
+            let mut code = String::from("return ");
+            append_pairs(&mut code, &value);
+            code.push('\n');
+            result.insert(format!("{n}/leveldataoverride.lua"), code);
         } else {
             result.insert(format!("{n}/worldgenoverride.lua"), gen);
+        }
+        if i == 1 && r.same_mods {
+            if let Some(master) = result.get("Master/modoverrides.lua").cloned() {
+                result.insert(format!("{n}/modoverrides.lua"), master);
+                continue;
+            }
         }
         let mut mods = String::from("return {\n");
         for m in &r.mods {
@@ -233,12 +263,13 @@ pub fn files(r: &Room, local: bool) -> BTreeMap<String, String> {
             } else {
                 &m.config
             };
-            let _ = writeln!(
+            let _ = write!(
                 mods,
-                "  [{}] = {{ enabled = true, configuration_options = {} }},",
-                quoted(&code),
-                numsets(c)
+                "  [{}] = {{ enabled = true, configuration_options = ",
+                quoted(&code)
             );
+            append_pairs(&mut mods, c.iter());
+            mods.push_str(" },\n");
         }
         mods.push_str("}\n");
         result.insert(format!("{n}/modoverrides.lua"), mods);

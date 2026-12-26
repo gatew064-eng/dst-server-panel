@@ -2,9 +2,120 @@ use super::*;
 use crate::art::{icon, landscape};
 use maud::{html, Markup};
 mod dialogs;
+mod network;
 mod settings;
 mod updates;
 mod workshop;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn large_mod_lists_preserve_real_indices_and_drafts() {
+        let mut s = Page::default();
+        s.summary.role = "owner".into();
+        s.room.mods = (0..80)
+            .map(|i| Mod {
+                id: (10000000 + i).to_string(),
+                name: format!("Mod{i}"),
+                master: true,
+                ..Default::default()
+            })
+            .collect();
+        s.options = (0..200)
+            .map(|i| ModOption {
+                key: format!("key{i}"),
+                title: format!("选项{i}"),
+                choices: vec![("启用".into(), Value::Bool(true))],
+                ..Default::default()
+            })
+            .collect();
+        s.mod_body = "{}".into();
+        assert_eq!(
+            workshop::tiles(&s)
+                .into_string()
+                .matches("class=\"panel mod-tile")
+                .count(),
+            24
+        );
+        s.mod_search = "Mod79".into();
+        assert!(workshop::tiles(&s).into_string().contains("10000079"));
+        s.option_page = 8;
+        let mut values = std::collections::BTreeMap::new();
+        values.insert("key199".into(), Value::Bool(true));
+        let last = dialogs::options(&s, &values).into_string();
+        assert!(last.contains("option-199") && last.contains("value=\"0\" selected"));
+        assert_eq!(last.matches("data-input=\"option-").count(), 8);
+        s.option_search = "key137".into();
+        let hit = dialogs::options(&s, &values).into_string();
+        assert!(hit.contains("option-137") && !hit.contains("option-199"));
+    }
+    #[test]
+    fn live_samples_leave_the_artwork_alone_but_transitions_redraw() {
+        let mut s = Page::default();
+        s.auth = true;
+        s.summary.role = "owner".into();
+        s.summary.ready = true;
+        s.summary.package.installed = true;
+        s.route = "overview".into();
+        s.room.offline = false;
+        s.room.lan = false;
+        let first = page(&s).into_string();
+        assert!(
+            first.contains("公网模式") && first.contains("启动房间") && first.contains("联机检查")
+        );
+        s.route = "engine".into();
+        s.dirty = true;
+        let engine = page(&s).into_string();
+        assert!(engine.contains("双核均衡") && engine.contains("保存并启动"));
+        s.status.active = true;
+        s.status.phase = "running".into();
+        s.status.shards.push(Shard {
+            state: "ready".into(),
+            pid: 1200,
+            ..Default::default()
+        });
+        let mut sample = s.status.clone();
+        sample.shards[0].main = 42.;
+        sample.uptime += 2;
+        assert!(same_overview(&s.status, &sample));
+        sample.shards[0].paused = true;
+        assert!(!same_overview(&s.status, &sample));
+    }
+}
+const BATCH: usize = 24;
+fn pager(action: &str, page: usize, total: usize) -> Markup {
+    let count = total.div_ceil(BATCH);
+    html! {
+        @if count>1{
+            div.mod-pager{
+                small{"共 "(total)" 项 · 第 "(page+1)" / "(count)" 页"}
+                (button(action,&page.saturating_sub(1).to_string(),"","上一页","small",page==0))
+                (button(action,&(page+1).to_string(),"","下一页","small",page+1>=count))
+            }
+        }
+    }
+}
+pub(super) fn replace_results(options: bool) {
+    let id = if options {
+        "option-results"
+    } else {
+        "mod-results"
+    };
+    if let Some(target) = doc().get_element_by_id(id) {
+        let html = state(|s| {
+            if options {
+                dialogs::options(s, &serde_json::from_str(&s.mod_body).unwrap_or_default())
+            } else {
+                workshop::tiles(s)
+            }
+            .into_string()
+        });
+        target.set_inner_html(&html);
+        if !options {
+            freeze_fields(&doc())
+        }
+    }
+}
 const NAV: [(&str, &str, &str); 11] = [
     ("overview", "home", "运行概览"),
     ("rooms", "room", "房间列表"),
@@ -144,10 +255,10 @@ fn page_title(s: &Page) -> Markup {
             div.heading{
                 @if s.route=="overview"{
                     div.row{h1{(&r.name)} (badge(if running&&status.phase=="stopped"{"starting"}else{&status.phase}))}
-                    div.subline{span{(mode(&r.mode))"模式"} i{} span{(if r.caves{"双世界"}else{"仅地面"})} i{} span{(if s.summary.lab||r.offline{"离线"}else if r.lan{"局域网"}else{"在线"})} i{} span{"Cluster_"(r.id)}}
+                    div.subline{span{(mode(&r.mode))"模式"} i{} span{(if r.caves{"双世界"}else{"仅地面"})} i{} span{(if s.summary.lab||r.offline{"离线"}else if r.lan{"仅局域网"}else{"公网模式"})} i{} span{"Cluster_"(r.id)}}
                 }@else{
                     h1{(header)}
-                    @if s.route=="rooms"{p{(s.summary.rooms.len())" 个房间 · "(s.summary.active.len())" 个运行中"}}
+                    @if s.route=="rooms"{p{(s.summary.room_index.len())" 个房间 · "(s.summary.active.len())" 个运行中"}}
                     @else if s.route=="updates"{p{"管理面板、专服、StarveJIT 和创意工坊模组"}}
                     @else if s.route=="access"{p{"管理此控制台的访问密钥与房间权限"}}
                     @else if s.creating{p{"创建后会为房间分配独立目录"}}
@@ -196,7 +307,7 @@ fn navigation(s: &Page) -> Markup {
                     @if (*key!="access"&&*key!="backup"&&*key!="updates"||s.owner())&&(*key=="rooms"||*key=="access"||*key=="updates"||s.room.id!=0||s.creating){
                         button class=(if s.route==*key{"nav selected"}else{"nav"}) data-act="go" data-id=(key){
                             (icon(img)) span{(name)}
-                            @if *key=="rooms"{small{(s.summary.rooms.len())}}
+                            @if *key=="rooms"{small{(s.summary.room_index.len())}}
                             @if *key=="updates"&&s.summary.maintenance.busy{small{"进行中"}}
                         }
                     }
@@ -218,11 +329,11 @@ fn top(s: &Page) -> Markup {
         header.top{
             div.row.breadcrumb{div.hamburger{(tool("drawer","","menu","打开菜单"))} span.crumb{"管理台"} (icon("right")) strong{(label(&s.route))}}
             div.row.top-tools{
-                @if !s.summary.rooms.is_empty(){
+                @if !s.summary.room_index.is_empty(){
                     label.room-picker{(icon("room"))
                         select data-input="select-room" aria-label="切换房间"{
                             @if s.creating{option selected disabled{"正在新建房间"}}
-                            @for r in &s.summary.rooms{option value=(r.id) selected[s.room.id==r.id]{(&r.name)}}
+                            @for r in &s.summary.room_index{option value=(r.id) selected[s.room.id==r.id]{(&r.name)}}
                         }(icon("down"))
                     }
                 }
@@ -291,19 +402,16 @@ fn graph(s: &Page, idx: usize) -> Markup {
         return html! {};
     }
     let max = s.samples.iter().map(|p| p[idx]).fold(1f64, f64::max);
-    let points = s
-        .samples
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            format!(
-                "{:.1},{:.1}",
-                100. * i as f64 / (s.samples.len() - 1) as f64,
-                29. - p[idx] / max * 24.
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
+    use std::fmt::Write;
+    let mut points = String::with_capacity(s.samples.len() * 12);
+    for (i, p) in s.samples.iter().enumerate() {
+        let _ = write!(
+            points,
+            "{:.1},{:.1} ",
+            100. * i as f64 / (s.samples.len() - 1) as f64,
+            29. - p[idx] / max * 24.
+        );
+    }
     html! {svg class="spark" viewBox="0 0 100 32" fill="none" aria-hidden="true"{polyline points=(points) stroke="currentColor" stroke-width="2"{}}}
 }
 fn metric(key: &str, name: &str, value: &str, unit: &str, sub: &str, plot: Markup) -> Markup {
@@ -368,15 +476,88 @@ fn engine_detail(s: &Page, i: usize) -> (&'static str, &'static str) {
         ("", "等待启动")
     }
 }
-fn overview(s: &Page) -> Markup {
+// Ordinary samples must not rebuild the sidebar, buttons, player list,
+// network details, or the two landscape SVGs. Repaint those on transitions.
+pub(super) fn same_overview(a: &Status, b: &Status) -> bool {
+    a.active
+        && b.active
+        && a.room == b.room
+        && a.phase == b.phase
+        && a.version == b.version
+        && a.message == b.message
+        && a.compatibility == b.compatibility
+        && a.last_save == b.last_save
+        && a.tuning == b.tuning
+        && a.placement == b.placement
+        && a.shards.len() == b.shards.len()
+        && a.shards.iter().zip(&b.shards).all(|(a, b)| {
+            a.pid == b.pid
+                && a.state == b.state
+                && a.engine == b.engine
+                && a.paused == b.paused
+                && a.players == b.players
+                && a.days == b.days
+                && a.registered == b.registered
+                && a.game_port == b.game_port
+        })
+}
+pub(super) fn patch_metrics() -> bool {
+    let d = doc();
+    let Some(target) = d.get_element_by_id("live-metrics") else {
+        return false;
+    };
+    target.set_inner_html(&state(|s| metrics(s).into_string()));
+    for i in 0..2 {
+        let Some(target) = d.get_element_by_id(&format!("live-world-{i}")) else {
+            return false;
+        };
+        target.set_inner_html(&state(|s| world_stats(s, i).into_string()));
+    }
+    true
+}
+fn world_stats(s: &Page, i: usize) -> Markup {
+    let r = &s.room;
+    let a = s
+        .status
+        .shards
+        .get(i)
+        .filter(|x| s.status.active && x.pid != 0);
+    html! {
+        div{small{"游戏端口"} strong{(r.world[i].port)}}
+        div{small{"已启用模组"} strong{(if i==1&&!r.caves{0}else{mods(r,i)})}}
+        div{small{"主线程"} strong{(a.filter(|p|p.cpu_sampled||p.main>0.).map(|p|format!("{:.1}%",p.main)).unwrap_or_else(||"—".into()))}}
+        div{small{"内存"} strong{(a.filter(|p|p.pss>0.).map(|p|format!("{:.0} MiB",p.pss)).unwrap_or_else(||"—".into()))}}
+    }
+}
+fn metrics(s: &Page) -> Markup {
     let st = &s.status;
     let r = &s.room;
     let live = st.active;
     let count = players(s).len();
     let loaded = live && st.shards.iter().any(|v| v.pid != 0 && v.pss > 0.);
+    let cpu_ready = live
+        && st
+            .shards
+            .iter()
+            .any(|v| v.pid != 0 && (v.cpu_sampled || v.main > 0.));
     let pss = st.shards.iter().map(|v| v.pss).sum::<f64>();
     let main = st.shards.iter().map(|v| v.main).fold(0., f64::max);
     let total = st.shards.iter().map(|v| v.cpu).sum::<f64>();
+    html! {
+            (metric("users","在线玩家",&count.to_string(),&format!("/ {}",r.players),if r.pause{"空服自动暂停"}else{"空服保持运行"},html!{}))
+            (metric("cpu","最忙主线程",&if cpu_ready{format!("{main:.1}")}else{"—".into()},"%",
+                &if cpu_ready{format!("进程合计 {total:.1}%")}else{if r.caves{"取两个世界中较高值".into()}else{"地面模拟主线程".into()}},graph(s,2)))
+            (metric("ram","游戏内存 · PSS",&if loaded{format!("{pss:.0}")}else{"—".into()},"MiB",
+                &if st.total_mib>0&&live{format!("系统可用 {} MiB",st.free_mib)}else{"按比例分摊共享页 · PSS".into()},graph(s,1)))
+            (metric("clock","运行时长",&if live{uptime(st.uptime)}else{"—".into()},"",
+                &if live{if !st.version.is_empty(){format!("游戏版本 {}",st.version)}else{st.message.clone()}}else if s.summary.lab{format!("{} 核 · {} MiB",r.cores,r.memory)}else{"等待启动".into()},html!{}))
+    }
+}
+fn overview(s: &Page) -> Markup {
+    let st = &s.status;
+    let r = &s.room;
+    let live = st.active;
+    let count = players(s).len();
     let last = s.summary.backups.get(&r.id).and_then(|rows| rows.first());
     html! {
         @if !st.compatibility.is_empty()&&live{(hint(&st.compatibility,true))}
@@ -386,19 +567,12 @@ fn overview(s: &Page) -> Markup {
         @if !live && s.summary.package.blocked(r.engine) && s.summary.ready {
             (hint(&s.summary.package.issue,true))
         }
-        section.metrics{
-            (metric("users","在线玩家",&count.to_string(),&format!("/ {}",r.players),if r.pause{"空服自动暂停"}else{"空服保持运行"},html!{}))
-            (metric("cpu","最忙主线程",&if loaded{format!("{main:.1}")}else{"—".into()},"%",
-                &if loaded{format!("进程合计 {total:.1}%")}else{if r.caves{"取两个世界中较高值".into()}else{"地面模拟主线程".into()}},graph(s,2)))
-            (metric("ram","实际内存",&if loaded{format!("{pss:.0}")}else{"—".into()},"MiB",
-                &if st.total_mib>0&&live{format!("系统可用 {} MiB",st.free_mib)}else{"按比例分摊共享页 · PSS".into()},graph(s,1)))
-            (metric("clock","运行时长",&if live{uptime(st.uptime)}else{"—".into()},"",
-                &if live{if !st.version.is_empty(){format!("游戏版本 {}",st.version)}else{st.message.clone()}}else if s.summary.lab{format!("{} 核 · {} MiB",r.cores,r.memory)}else{"等待启动".into()},html!{}))
-        }
+        section.metrics id="live-metrics"{(metrics(s))}
+        (network::card(s))
         button.engine-ribbon type="button" data-act="go" data-id="engine"{
             span.engine-symbol{(icon("cpu"))}
             strong{(r.engine.label()) @if r.engine==GameEngine::StarveJit{small{"v"(&s.summary.package.version)}}}
-            span.ribbon-detail{(component_summary(s))}
+            span.ribbon-detail{(component_summary(s)) @if r.engine==GameEngine::StarveJit&&!s.summary.lab {" · "(if live{st.tuning.label()}else{r.tuning.label()})}}
             span.ribbon-action{(if s.locked(){"引擎详情"}else{"切换引擎"})(icon("right"))}
         }
         div.section-row{h2{"世界状态"} (button("go","world","tune","世界设置","quiet small",false))}
@@ -416,12 +590,7 @@ fn overview(s: &Page) -> Markup {
                         (badge(k))
                     }
                     div.map-body{
-                        div.map-stats{
-                            div{small{"游戏端口"} strong{(w.port)}}
-                            div{small{"已启用模组"} strong{(if off{0}else{mods(r,i)})}}
-                            div{small{"主线程"} strong{(a.filter(|p|p.pid>0&&p.pss>0.).map(|p|format!("{:.1}%",p.main)).unwrap_or_else(||"—".into()))}}
-                            div{small{"内存"} strong{(a.filter(|p|p.pss>0.).map(|p|format!("{:.0} MiB",p.pss)).unwrap_or_else(||"—".into()))}}
-                        }
+                        div.map-stats id=(format!("live-world-{i}")){(world_stats(s,i))}
                         @if !off {
                             @let (tone,status)=engine_detail(s,i);
                             div class=(format!("shard-engine {tone}")){
@@ -450,6 +619,7 @@ fn overview(s: &Page) -> Markup {
                 dl.facts{
                     dt{"运行环境"} dd{(&s.summary.location)}
                     dt{"服务端引擎"} dd{(r.engine.label())}
+                    @if live && !st.placement.is_empty(){dt{"主线程调度"} dd{(&st.placement)}}
                     @if let Some(save)=st.last_save{dt{"最近存档"} dd{(clock(save))}}
                     dt{"最近备份"} dd{(if let Some(b)=last{clock(b.at)}else if s.owner(){"暂无备份".into()}else{"仅管理员可见".into()})}
                 }
@@ -471,9 +641,9 @@ fn overview(s: &Page) -> Markup {
 }
 fn rooms(s: &Page) -> Markup {
     let list = if s.show_archived {
-        &s.summary.archived
+        &s.summary.archive_index
     } else {
-        &s.summary.rooms
+        &s.summary.room_index
     };
     html! {
         @if s.show_archived{(hint("这里的房间已停止，配置、存档和备份都已保留。",false))}
@@ -531,7 +701,7 @@ fn logs(s: &Page) -> Markup {
             }
             div id="log" class="terminal"{
                 @if let Some(sh)=selected.filter(|sh|!sh.logs.is_empty()){
-                    @for l in &sh.logs{
+                    @for l in sh.logs.iter(){
                         div class=(if l.contains("ERROR")||l.contains("Error"){"log-err"}else if l.contains("[StarveJIT"){"log-rust"}else{""}){(l)}
                     }
                 }@else{"等待服务端输出…"}

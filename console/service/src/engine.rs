@@ -10,6 +10,7 @@ use std::{
 };
 pub type R<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 use crate::catalog::{self, GAME};
+use crate::resources;
 pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -163,6 +164,7 @@ struct Process {
     ns: u64,
     start: Instant,
     last_check: Instant,
+    last_memory: Option<Instant>,
     frag: String,
     closing: bool,
     udp_failed: bool,
@@ -178,6 +180,7 @@ impl Process {
         let dt = self.sample.elapsed().as_secs_f64();
         if dt >= 1.0 {
             let (ticks, ns) = load(pid);
+            s.cpu_sampled = ns > 0;
             let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
             s.cpu = (ticks.saturating_sub(self.ticks) as f64 * 1000.0 / (hz * dt)).round() / 10.;
             s.main = (ns.saturating_sub(self.ns) as f64 / (1_000_000. * dt))
@@ -187,12 +190,29 @@ impl Process {
             self.sample = Instant::now();
             self.ticks = ticks;
             self.ns = ns;
-            if let Ok(text) = fs::read_to_string(format!("/proc/{pid}/smaps_rollup")) {
-                s.pss = (read_num(&text, "Pss:") as f64 / 102.4).round() / 10.;
+            // Walking the page tables is expensive on a modded process.
+            // Sample CPU frequently, memory on its own slower clock.
+            let seconds = resources::sample_period(s.paused, s.state == "starting");
+            if self
+                .last_memory
+                .is_none_or(|last| last.elapsed().as_secs() >= seconds)
+            {
+                self.last_memory = Some(Instant::now());
+                if let Ok(text) = fs::read_to_string(format!("/proc/{pid}/smaps_rollup")) {
+                    let mib = |kb: u64| (kb as f64 / 102.4).round() / 10.;
+                    s.pss = mib(read_num(&text, "Pss:"));
+                    s.private_mib =
+                        mib(read_num(&text, "Private_Clean:") + read_num(&text, "Private_Dirty:"));
+                    s.swap_mib = mib(read_num(&text, "SwapPss:"));
+                    s.memory_at = now();
+                }
             }
         }
         let end = self.out.metadata()?.len();
         let pos = self.out.stream_position()?;
+        if end == pos {
+            return self.maybe_query(s);
+        }
         // Preserve the early receipt across a burst of MOD startup output.
         if pos == 0 && end > 524288 && s.engine == LoadState::Pending {
             let mut prefix = vec![0; 32768];
@@ -205,9 +225,14 @@ impl Process {
             self.out.seek(SeekFrom::Start(end.saturating_sub(524288)))?;
             self.frag.clear();
         }
-        let mut part = Vec::new();
+        let bytes = if end < pos {
+            end.min(524288)
+        } else {
+            (end - pos).min(524288)
+        };
+        let mut part = Vec::with_capacity(bytes as usize);
         Read::by_ref(&mut self.out)
-            .take(524288)
+            .take(bytes)
             .read_to_end(&mut part)?;
         let mut chunk = std::mem::take(&mut self.frag);
         chunk.push_str(&String::from_utf8_lossy(&part));
@@ -224,10 +249,27 @@ impl Process {
                 continue;
             }
             observe(s, line, build);
+            // This is only a registration message, never proof that a
+            // player can get through the provider's UDP firewall.
+            if i == 0
+                && !r.offline
+                && !r.lan
+                && !s.registered
+                && line
+                    .rsplit_once("]: ")
+                    .map_or(line, |(_, msg)| msg)
+                    .starts_with("Server registered via ")
+            {
+                s.registered = true;
+            }
             if line.contains("Sim paused") {
                 s.paused = true
             }
             if line.contains("Sim unpaused") {
+                if s.paused {
+                    self.last_check = Instant::now() - Duration::from_secs(20);
+                    self.last_memory = None;
+                }
                 s.paused = false
             }
             // A binding failure can reset the game back to its frontend
@@ -256,9 +298,19 @@ impl Process {
                 }
                 s.state = "ready".into()
             }
+            if let Some((_, tail)) = line.split_once("CAMP_HEAP\t") {
+                s.lua_mib = tail
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite() && *v > 0. && *v < 1.0e12)
+                    .map(|kib| (kib / 102.4).round() / 10.);
+                continue;
+            }
             if let Some((_, tail)) = line.split_once("CAMP_BEGIN\t") {
                 s.days = tail.trim().parse().ok();
                 s.players.clear();
+                s.lua_mib = None;
                 continue;
             }
             if let Some((_, tail)) = line.split_once("CAMP_PLAYER\t") {
@@ -277,7 +329,10 @@ impl Process {
                 }
                 continue;
             }
-            if line.contains("CAMP_BEGIN") || line.contains("CAMP_PLAYER") {
+            if line.contains("CAMP_BEGIN")
+                || line.contains("CAMP_PLAYER")
+                || line.contains("CAMP_HEAP")
+            {
                 continue;
             }
             let lower = line.to_ascii_lowercase();
@@ -299,14 +354,23 @@ impl Process {
                     safe = safe.replace(k, REDACT)
                 }
             }
-            if s.logs.len() == 28 {
-                s.logs.remove(0);
+            let logs = std::sync::Arc::make_mut(&mut s.logs);
+            if logs.len() == 28 {
+                logs.remove(0);
             }
-            s.logs.push(safe.chars().take(230).collect());
+            logs.push(safe.chars().take(230).collect());
         }
+        self.maybe_query(s)
+    }
+    fn maybe_query(&mut self, s: &Shard) -> io::Result<()> {
         if s.state == "ready"
             && !self.closing
-            && self.last_check.elapsed() >= Duration::from_secs(16)
+            && self.last_check.elapsed()
+                >= Duration::from_secs(if s.paused && s.days.is_some() && s.players.is_empty() {
+                    48
+                } else {
+                    16
+                })
         {
             self.query()?;
         }
@@ -314,7 +378,7 @@ impl Process {
     }
     fn query(&mut self) -> io::Result<()> {
         self.last_check = Instant::now();
-        self.send(r#"if TheWorld then print("CAMP_BEGIN",TheWorld.state.cycles+1) for _,v in pairs(TheNet:GetClientTable() or {}) do if v.userid and v.userid~="" and not v.dedicated then print("CAMP_PLAYER",v.userid,v.prefab or "-",(string.gsub(v.name or "?","%c"," "))) end end end"#)
+        self.send(r#"if TheWorld then print("CAMP_BEGIN",TheWorld.state.cycles+1) for _,v in pairs(TheNet:GetClientTable() or {}) do if v.userid and v.userid~="" and not v.dedicated then print("CAMP_PLAYER",v.userid,v.prefab or "-",(string.gsub(v.name or "?","%c"," "))) end end local ok,k=pcall(function() return collectgarbage("count") end) if ok and type(k)=="number" then print("CAMP_HEAP",k) end end"#)
     }
     fn close(&mut self, ready: bool) -> io::Result<()> {
         if self.closing || !ready {
@@ -325,9 +389,9 @@ impl Process {
         Ok(())
     }
 }
-pub struct Engine {
+pub struct Engine<'a> {
     paths: Paths,
-    room: Room,
+    room: &'a Room,
     child: [Option<Process>; 2],
     pub state: Status,
     since: Instant,
@@ -336,11 +400,24 @@ pub struct Engine {
     fault: String,
     manual: String,
     pending_save: Option<(Instant, [Option<String>; 2])>,
+    placement: crate::placement::Placement,
 }
-impl Engine {
-    pub fn begin(p: Paths, r: Room) -> R<Self> {
-        let version = p.prepare(&r)?;
+impl<'a> Engine<'a> {
+    pub fn poll_interval(&self) -> Duration {
+        let idle = self.state.phase == "running"
+            && self.pending_save.is_none()
+            && self
+                .state
+                .shards
+                .iter()
+                .filter(|s| s.pid != 0)
+                .all(|s| s.paused && s.players.is_empty());
+        Duration::from_secs(if idle { 4 } else { 2 })
+    }
+    pub fn begin(p: Paths, r: &'a Room) -> R<Self> {
+        let version = p.prepare(r)?;
         let st = Status {
+            tuning: resources::profile(r, p.guest),
             room: r.id,
             active: true,
             phase: "starting".into(),
@@ -370,6 +447,7 @@ impl Engine {
             fault: String::new(),
             manual: String::new(),
             pending_save: None,
+            placement: Default::default(),
         };
         en.spawn(0)?;
         Ok(en)
@@ -394,7 +472,7 @@ impl Engine {
                 .into());
             }
         }
-        let path = p.log(&self.room, i);
+        let path = p.log(self.room, i);
         let old = path.with_extension("prev.log");
         if path.exists() {
             fs::rename(&path, old)?
@@ -402,6 +480,7 @@ impl Engine {
         let log = File::create(&path)?;
         let read = File::open(&path)?;
         let mut cmd = p.game_command(self.room.engine, &self.state.version)?;
+        resources::tune(&mut cmd, self.state.tuning);
         if !p.guest && p.skip_mod_update {
             // The native preflight has already filled the shared UGC directory.
             cmd.arg("-skip_update_server_mods");
@@ -448,6 +527,7 @@ impl Engine {
             start: Instant::now(),
             sample: Instant::now(),
             ticks: 0,
+            last_memory: None,
             ns: 0,
             closing: false,
             udp_failed: false,
@@ -458,6 +538,7 @@ impl Engine {
             name: WORLDS[i].into(),
             state: "starting".into(),
             pid,
+            game_port: port,
             engine: if self.room.engine == GameEngine::Stock {
                 LoadState::Stock
             } else {
@@ -471,7 +552,7 @@ impl Engine {
         std::array::from_fn(|i| {
             let dir = self
                 .paths
-                .folder(&self.room)
+                .folder(self.room)
                 .join(WORLDS[i])
                 .join("save/session");
             let mut latest = None;
@@ -587,7 +668,7 @@ impl Engine {
                 continue;
             };
             let shard = &mut self.state.shards[i];
-            if let Err(e) = proc.inspect(shard, &self.room, i, &self.state.version) {
+            if let Err(e) = proc.inspect(shard, self.room, i, &self.state.version) {
                 self.manual = e.to_string()
             }
             if proc.udp_failed && !proc.closing {
@@ -709,6 +790,21 @@ impl Engine {
             ("running", "世界已就绪")
         };
         self.state.phase = phase.into();
+        if self.room.split_threads
+            && self.room.engine == GameEngine::StarveJit
+            && self.room.caves
+            && !self.paths.guest
+        {
+            let ids = std::array::from_fn(|i| self.child[i].as_ref().map_or(0, |p| p.child.id()));
+            if let Some(note) = self.placement.update(
+                &mut crate::placement::Linux,
+                ids,
+                phase == "running",
+                self.state.cpus,
+            ) {
+                self.state.placement = note;
+            }
+        }
         self.state.message = if !self.manual.is_empty() && !self.exiting {
             self.manual.clone()
         } else {

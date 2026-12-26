@@ -13,6 +13,9 @@ mod modinfo;
 mod options_vm;
 #[cfg(target_os = "linux")]
 mod panel_boot;
+#[cfg(any(target_os = "linux", test))]
+mod placement;
+mod resources;
 mod runtime;
 mod storage;
 use axum::{
@@ -55,34 +58,105 @@ struct Server {
     requested_stop: AtomicBool,
     shutting_down: AtomicBool,
 }
-fn respond(mime: &'static str, data: &'static [u8]) -> Response {
-    ([(header::CONTENT_TYPE, mime)], data).into_response()
+#[cfg(test)]
+#[tokio::test]
+async fn static_assets_revalidate_without_an_http_listener() {
+    use std::io::Read;
+    let req = Request::builder()
+        .uri("/panel_bg.wasm")
+        .header("accept-encoding", "br, gzip")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let response = asset(req).await;
+    assert_eq!(response.headers()[header::CONTENT_ENCODING], "gzip");
+    let tag = response.headers()[header::ETAG].clone();
+    let bytes = axum::body::to_bytes(response.into_body(), 2 << 20)
+        .await
+        .unwrap();
+    let mut unpacked = Vec::new();
+    flate2::read::GzDecoder::new(&bytes[..])
+        .read_to_end(&mut unpacked)
+        .unwrap();
+    assert_eq!(
+        unpacked.as_slice(),
+        include_bytes!("../../dist/panel_bg.wasm")
+    );
+    let req = Request::builder()
+        .uri("/panel_bg.wasm")
+        .header(header::IF_NONE_MATCH, tag)
+        .body(axum::body::Body::empty())
+        .unwrap();
+    assert_eq!(asset(req).await.status(), StatusCode::NOT_MODIFIED);
+    assert!(!accepts_gzip("br, gzip;q=0"));
+}
+fn accepts_gzip(value: &str) -> bool {
+    value.split(',').any(|encoding| {
+        let mut parts = encoding.trim().split(';');
+        parts
+            .next()
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("gzip"))
+            && parts.all(|s| {
+                s.trim().split_once('=').is_some_and(|(k, v)| {
+                    k.trim().eq_ignore_ascii_case("q")
+                        && v.trim().parse::<f32>().is_ok_and(|q| q > 0. && q <= 1.)
+                })
+            })
+    })
 }
 async fn asset(req: Request) -> Response {
-    match req.uri().path() {
-        "/" => respond(
-            "text/html; charset=utf-8",
-            include_bytes!("../../web/index.html"),
-        ),
-        "/icon.svg" => respond("image/svg+xml", include_bytes!("../../web/icon.svg")),
-        "/panel.css" => respond(
-            "text/css; charset=utf-8",
-            include_bytes!("../../web/panel.css"),
-        ),
-        "/boot.js" => respond(
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../web/boot.js"),
-        ),
-        "/panel.js" => respond(
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../dist/panel.js"),
-        ),
-        "/panel_bg.wasm" => respond(
-            "application/wasm",
-            include_bytes!("../../dist/panel_bg.wasm"),
-        ),
-        _ => StatusCode::NOT_FOUND.into_response(),
+    macro_rules! asset_file {
+        ($mime:literal,$path:literal,$name:literal) => {
+            (
+                $mime,
+                &include_bytes!(concat!("../../", $path, "/", $name))[..],
+                &include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".gz"))[..],
+                include_str!(concat!(env!("OUT_DIR"), "/", $name, ".etag")),
+            )
+        };
     }
+    let (mime, raw, packed, etag) = match req.uri().path() {
+        "/" => asset_file!("text/html; charset=utf-8", "web", "index.html"),
+        "/icon.svg" => asset_file!("image/svg+xml", "web", "icon.svg"),
+        "/panel.css" => asset_file!("text/css; charset=utf-8", "web", "panel.css"),
+        "/boot.js" => asset_file!("text/javascript; charset=utf-8", "web", "boot.js"),
+        "/panel.js" => asset_file!("text/javascript; charset=utf-8", "dist", "panel.js"),
+        "/panel_bg.wasm" => asset_file!("application/wasm", "dist", "panel_bg.wasm"),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    if !matches!(
+        *req.method(),
+        axum::http::Method::GET | axum::http::Method::HEAD
+    ) {
+        return StatusCode::METHOD_NOT_ALLOWED.into_response();
+    }
+    let gzip = packed.len() < raw.len()
+        && req
+            .headers()
+            .get(header::ACCEPT_ENCODING)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(accepts_gzip);
+    let current = req
+        .headers()
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|tag| tag.trim() == etag));
+    let mut response = if current {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        (
+            [(header::CONTENT_TYPE, mime)],
+            if gzip { packed } else { raw },
+        )
+            .into_response()
+    };
+    let headers = response.headers_mut();
+    headers.insert(header::ETAG, etag.parse().unwrap());
+    headers.insert(header::VARY, "Accept-Encoding".parse().unwrap());
+    headers.insert(header::CACHE_CONTROL, "private, no-cache".parse().unwrap());
+    if gzip {
+        headers.insert(header::CONTENT_ENCODING, "gzip".parse().unwrap());
+    }
+    response
 }
 async fn protect(req: Request, next: Next) -> Response {
     guarded(req, next, None).await
@@ -123,10 +197,13 @@ async fn guarded(req: Request, next: Next, public: Option<(&str, &Server)>) -> R
             }
         }
     }
+    let api_path = req.uri().path().starts_with("/api/");
     let mut response = next.run(req).await;
     let h = response.headers_mut();
     h.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
-    h.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    if api_path || !h.contains_key(header::CACHE_CONTROL) {
+        h.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    }
     h.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
     h.insert(header::X_FRAME_OPTIONS, "DENY".parse().unwrap());
     h.insert(header::CONTENT_SECURITY_POLICY,"default-src 'self'; img-src 'self' https://images.steamusercontent.com https://steamuserimages-a.akamaihd.net; object-src 'none'; frame-ancestors 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'self'; connect-src 'self'".parse().unwrap());

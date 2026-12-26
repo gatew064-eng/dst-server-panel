@@ -52,7 +52,7 @@ fn names(s: &Page, m: &Mod) -> String {
     )
     .to_lowercase()
 }
-fn tile(s: &Page, m: &Mod, query: &str) -> Markup {
+fn tile(s: &Page, m: &Mod) -> Markup {
     let info = s.summary.maintenance.library.get(&m.id);
     let active = enabled(s, m);
     let cave = s.room.caves && if s.room.same_mods { m.master } else { m.caves };
@@ -70,7 +70,6 @@ fn tile(s: &Page, m: &Mod, query: &str) -> Markup {
         "创意工坊模组"
     };
     let (text, tone, _) = status(s, m);
-    let key = names(s, m);
     let tint = m.id.parse::<u64>().unwrap_or_default() % 6;
     let url = format!(
         "https://steamcommunity.com/sharedfiles/filedetails/?id={}",
@@ -100,7 +99,7 @@ fn tile(s: &Page, m: &Mod, query: &str) -> Markup {
         })
         .unwrap_or_default();
     html! {
-        article class=(format!("panel mod-tile {}",if active{"on"}else{"off"})) data-workshop-title=(&key) hidden[!key.contains(query)]{
+        article class=(format!("panel mod-tile {}",if active{"on"}else{"off"})){
             div.mod-info{
                 a class=(format!("mod-cover tint-{tint}")) href=(&url) target="_blank" rel="noopener noreferrer" title="在 Steam 创意工坊中查看" aria-label=(format!("打开 {label} 的工坊页面")){
                     span{(icon("mods"))}
@@ -147,24 +146,38 @@ pub(super) fn library(s: &Page) -> Markup {
         @if s.shop_open&&s.owner(){(store(s))}@else{(collection(s))}
     }
 }
-fn collection(s: &Page) -> Markup {
-    let r = &s.room;
-    let j = &s.summary.maintenance;
-    let active = mods(r, s.world);
-    let n = r.mods.len();
-    let due = r.mods.iter().filter(|m| status(s, m).2).count();
+pub(super) fn tiles(s: &Page) -> Markup {
     let filter = |m: &Mod| match s.mod_filter {
         1 => enabled(s, m),
         2 => !enabled(s, m),
         3 => status(s, m).2,
         _ => true,
     };
-    let busy = s.dirty || s.busy || s.creating || j.busy || !s.summary.active.is_empty();
     let query = s.mod_search.trim().to_lowercase();
-    let has_match = r
+    let found: Vec<_> = s
+        .room
         .mods
         .iter()
-        .any(|m| filter(m) && names(s, m).contains(&query));
+        .filter(|m| filter(m) && (query.is_empty() || names(s, m).contains(&query)))
+        .collect();
+    let page = s.mod_page.min(found.len().saturating_sub(1) / BATCH);
+    html! {
+        (pager("mod-page",page,found.len()))
+        div class=(if s.mod_compact{"mod-grid compact"}else{"mod-grid"}){
+            @for m in found.iter().skip(page*BATCH).take(BATCH){(tile(s,m))}
+        }
+        @if found.is_empty(){
+            div.panel id="mods-empty"{(empty("search","没有匹配的模组","换个名称、工坊编号或筛选条件"))}
+        }
+    }
+}
+fn collection(s: &Page) -> Markup {
+    let r = &s.room;
+    let j = &s.summary.maintenance;
+    let active = mods(r, s.world);
+    let n = r.mods.len();
+    let due = r.mods.iter().filter(|m| status(s, m).2).count();
+    let busy = s.dirty || s.busy || s.creating || j.busy || !s.summary.active.is_empty();
     let have_meta = r.mods.iter().all(|m| j.library.contains_key(&m.id));
     html! {
         div.mod-library{
@@ -204,10 +217,7 @@ fn collection(s: &Page) -> Markup {
                         }
                     }
                 }
-                div class=(if s.mod_compact{"mod-grid compact"}else{"mod-grid"}){
-                    @for m in r.mods.iter().filter(|m|filter(m)){(tile(s,m,&query))}
-                }
-                div.panel id="mods-empty" hidden[has_match]{(empty("search","没有匹配的模组","换个名称、工坊编号或筛选条件"))}
+                div id="mod-results"{(tiles(s))}
             }
             @if s.summary.lab&&BUNDLED.iter().any(|(id,_)|!r.mods.iter().any(|m|m.id==*id)){
                 div.helper{"本机可添加的模组"}

@@ -1,5 +1,52 @@
 use super::settings::{input, select};
 use super::*;
+pub(super) fn options(s: &Page, cfg: &std::collections::BTreeMap<String, Value>) -> Markup {
+    let query = s.option_search.trim().to_lowercase();
+    let matches: Vec<_> = s
+        .options
+        .iter()
+        .enumerate()
+        .filter(|(_, opt)| {
+            (s.option_group.is_empty() || opt.group == s.option_group)
+                && (query.is_empty()
+                    || format!("{} {} {} {}", opt.title, opt.key, opt.group, opt.help)
+                        .to_lowercase()
+                        .contains(&query))
+        })
+        .collect();
+    let page = s.option_page.min(matches.len().saturating_sub(1) / BATCH);
+    html! {
+        (pager("option-page",page,matches.len()))
+        div.grid2.option-list{
+            @for &(i,opt) in matches.iter().skip(page*BATCH).take(BATCH){
+                @let current=cfg.get(&opt.key);
+                @let custom=current.is_some()&&!opt.choices.iter().any(|(_,v)|Some(v)==current);
+                label.field{
+                    @if !opt.group.is_empty(){small.option-group{(&opt.group)}}
+                    span title=(&opt.key){(&opt.title)}
+                    @if let Some(defaults)=&opt.list_defaults{
+                        @let lines=current.and_then(Value::as_array).and_then(|a|a.iter().map(|v|v.as_str().map(String::from)).collect::<Option<Vec<_>>>());
+                        @if current.is_some()&&lines.is_none(){
+                            small.option-help{"已有自定义结构。请使用高级 JSON 查看。"}
+                        }@else{
+                            textarea.option-values data-input=(format!("listvalue-{i}")) rows="5" spellcheck="false"{(lines.as_ref().unwrap_or(defaults).join("\n"))}
+                            small.option-help{(if opt.incomplete{"候选项需要游戏环境。已读取默认列表，每行一项。"}else{"每行一个值，清空表示空列表。"})}
+                            (button("list-reset",&i.to_string(),"refresh","恢复默认列表","small quiet",false))
+                        }
+                    }@else{
+                    select data-input=(format!("option-{i}")){
+                        option value="" selected[current.is_none()]{"默认" @if !opt.default.is_empty(){" · "(&opt.default)}}
+                        @if custom{option disabled selected{"自定义值 · 查看高级 JSON"}}
+                        @for (k,(name,v)) in opt.choices.iter().enumerate(){option value=(k) selected[current==Some(v)]{(name)}}
+                    }
+                    }
+                    @if !opt.help.is_empty(){small.option-help title=(&opt.help){(&opt.help)}}
+                }
+            }
+        }
+        @if matches.is_empty(){p.helper id="option-empty"{"未找到匹配的配置项。"}}
+    }
+}
 fn confirm(key: &str) -> (&'static str, &'static str, &'static str) {
     match key{
         "panel-update"=>("更新营火管理面板","从项目的 GitHub 正式版下载并校验程序。只重启管理面板，存档、模组、房间配置和密钥保持不变。页面会自动重连，启动失败将恢复原版。","确认更新"),
@@ -131,15 +178,15 @@ pub fn dialog(s: &Page) -> Markup {
                                     }
                                 }
                                 @if !s.options.is_empty(){
-                                @let query=s.option_search.trim().to_lowercase();
                                 @if s.options.len()>=8{
                                     div.option-nav{
                                         label.mod-search{(icon("search"))input type="search" data-input="option_search" value=(&s.option_search) placeholder="搜索选项名、分组或参数键" aria-label="搜索配置选项" maxlength="96";}
                                         @if s.options.iter().any(|opt|!opt.group.is_empty()){
                                             select data-input="option_group" aria-label="配置分组"{
                                                 option value="" selected[s.option_group.is_empty()]{"全部分组 · "(s.options.len())}
-                                                @for (i,opt) in s.options.iter().enumerate(){
-                                                    @if !opt.group.is_empty()&&!s.options[..i].iter().any(|v|v.group==opt.group){
+                                                @let mut groups=std::collections::BTreeSet::new();
+                                                @for opt in &s.options{
+                                                    @if !opt.group.is_empty()&&groups.insert(opt.group.as_str()){
                                                         option value=(&opt.group) selected[s.option_group==opt.group]{(&opt.group)}
                                                     }
                                                 }
@@ -147,35 +194,7 @@ pub fn dialog(s: &Page) -> Markup {
                                         }@else{small{(s.options.len())" 个选项"}}
                                     }
                                 }
-                                div.grid2.option-list{
-                                    @for (i,opt) in s.options.iter().enumerate(){
-                                        @let current=cfg.get(&opt.key);
-                                        @let custom=current.is_some()&&!opt.choices.iter().any(|(_,v)|Some(v)==current);
-                                        @let tag=format!("{} {} {} {}",opt.title,opt.key,opt.group,opt.help).to_lowercase();
-                                        label.field data-option-title=(&tag) data-option-group=(&opt.group) hidden[!tag.contains(&query)||!s.option_group.is_empty()&&opt.group!=s.option_group]{
-                                            @if !opt.group.is_empty(){small.option-group{(&opt.group)}}
-                                            span title=(&opt.key){(&opt.title)}
-                                            @if let Some(defaults)=&opt.list_defaults{
-                                                @let lines=current.and_then(Value::as_array).and_then(|a|a.iter().map(|v|v.as_str().map(String::from)).collect::<Option<Vec<_>>>());
-                                                @if current.is_some()&&lines.is_none(){
-                                                    small.option-help{"已有自定义结构。请使用高级 JSON 查看。"}
-                                                }@else{
-                                                    textarea.option-values data-input=(format!("listvalue-{i}")) rows="5" spellcheck="false"{(lines.as_ref().unwrap_or(defaults).join("\n"))}
-                                                    small.option-help{(if opt.incomplete{"候选项需要游戏环境。已读取默认列表，每行一项。"}else{"每行一个值，清空表示空列表。"})}
-                                                    (button("list-reset",&i.to_string(),"refresh","恢复默认列表","small quiet",false))
-                                                }
-                                            }@else{
-                                            select data-input=(format!("option-{i}")){
-                                                option value="" selected[current.is_none()]{"默认" @if !opt.default.is_empty(){" · "(&opt.default)}}
-                                                @if custom{option disabled selected{"自定义值 · 查看高级 JSON"}}
-                                                @for (k,(name,v)) in opt.choices.iter().enumerate(){option value=(k) selected[current==Some(v)]{(name)}}
-                                            }
-                                            }
-                                            @if !opt.help.is_empty(){small.option-help title=(&opt.help){(&opt.help)}}
-                                        }
-                                    }
-                                }
-                                p.helper id="option-empty" hidden[s.options.iter().any(|opt|(s.option_group.is_empty()||s.option_group==opt.group)&&format!("{} {} {} {}",opt.title,opt.key,opt.group,opt.help).to_lowercase().contains(&query))]{"未找到匹配的配置项。"}
+                                div id="option-results"{(options(s,&cfg))}
                                 }
                             }
                         },
@@ -206,7 +225,7 @@ pub fn dialog(s: &Page) -> Markup {
                             (input("授权名称","title",&s.title,"例如 值班管理员","text"))
                             (select("角色","role",&[("viewer","只读"),("operator","运维员")],&s.role))
                             div.checklist{
-                                @for r in &s.summary.rooms{
+                                @for r in &s.summary.room_index{
                                     label{input type="checkbox" data-input=(format!("keyroom-{}",r.id)) checked[s.group.contains(&r.id)];(&r.name)}
                                 }
                             }

@@ -30,6 +30,10 @@ install -m 755 target/x86_64-unknown-linux-musl/release/dst-console ../bin/dst-c
 
 ## 项目结构
 
+2.0 的浏览器请求 `/api/state?focus=<房间编号>` 获取授权范围内的房间索引和一份完整草稿，`/api/status/<编号>?view=live` 省略分片日志。不带查询参数的接口保留旧响应。联机检查使用 `/api/sockets/<编号>`，只检查面板自行启动的进程。
+
+`service/src/resources.rs` 实现分片启动参数、精简运行数据和 UDP 绑定核对。`service/src/placement.rs` 负责两个主线程的可选分配与恢复。`service/build.rs` 在构建时生成静态资源的 gzip 副本和内容校验标识。
+
 | 路径 | 功能 |
 | --- | --- |
 | `domain/src/model.rs` | 房间、引擎模式、安装状态、分片回执及旧配置的默认值 |
