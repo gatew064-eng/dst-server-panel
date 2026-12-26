@@ -3,6 +3,7 @@ use crate::art::{icon, landscape};
 use maud::{html, Markup};
 mod dialogs;
 mod network;
+mod performance;
 mod settings;
 mod updates;
 mod workshop;
@@ -67,6 +68,7 @@ mod tests {
         s.dirty = true;
         let engine = page(&s).into_string();
         assert!(engine.contains("双核均衡") && engine.contains("保存并启动"));
+        assert!(engine.contains("2 核 4G") && engine.contains("按负载自动分配"));
         s.status.active = true;
         s.status.phase = "running".into();
         s.status.shards.push(Shard {
@@ -80,6 +82,55 @@ mod tests {
         assert!(same_overview(&s.status, &sample));
         sample.shards[0].paused = true;
         assert!(!same_overview(&s.status, &sample));
+    }
+    #[test]
+    fn home_shows_matched_changes_and_keeps_missing_samples_blank() {
+        let mut s = Page::default();
+        s.status.active = true;
+        s.status.shards = vec![Shard {
+            pid: 7,
+            players: vec![Player {
+                name: "One".into(),
+                ping_ms: Some(56),
+                ..Default::default()
+            }],
+            frames: Some(FrameWindow {
+                total: 440,
+                long: 3,
+                severe: 1,
+                peak_ms: 113,
+                span_ms: 16010,
+            }),
+            ..Default::default()
+        }];
+        let unpaired = performance::card(&s).into_string();
+        assert!(
+            unpaired.contains("还没有匹配")
+                && unpaired.contains("56 ms")
+                && unpaired.contains("113 ms")
+        );
+        let stage = |main| {
+            Some(Stage {
+                label: "test".into(),
+                avg: Averages {
+                    seconds: 84,
+                    main,
+                    ..Default::default()
+                },
+            })
+        };
+        s.status.performance = Some(std::sync::Arc::new(Performance {
+            before: stage(68.),
+            current: stage(57.5),
+            distribution: [2, 2],
+            ..Default::default()
+        }));
+        let paired = performance::card(&s).into_string();
+        assert!(
+            paired.contains("-10.5 点")
+                && paired.contains("地面 2 人")
+                && !paired.contains("0.0 ms")
+        );
     }
 }
 const BATCH: usize = 24;
@@ -495,7 +546,10 @@ pub(super) fn same_overview(a: &Status, b: &Status) -> bool {
                 && a.state == b.state
                 && a.engine == b.engine
                 && a.paused == b.paused
-                && a.players == b.players
+                && a.players.len() == b.players.len()
+                && a.players.iter().zip(&b.players).all(|(a, b)| {
+                    a.id == b.id && a.name == b.name && a.prefab == b.prefab && a.world == b.world
+                })
                 && a.days == b.days
                 && a.registered == b.registered
                 && a.game_port == b.game_port
@@ -507,6 +561,13 @@ pub(super) fn patch_metrics() -> bool {
         return false;
     };
     target.set_inner_html(&state(|s| metrics(s).into_string()));
+    if let Some(node) = d.get_element_by_id("live-performance") {
+        let version = state(|s| performance::stamp(&s.status));
+        if node.get_attribute("data-stamp").as_ref() != Some(&version) {
+            node.set_inner_html(&state(|s| performance::card(s).into_string()));
+            let _ = node.set_attribute("data-stamp", &version);
+        }
+    }
     for i in 0..2 {
         let Some(target) = d.get_element_by_id(&format!("live-world-{i}")) else {
             return false;
@@ -574,6 +635,9 @@ fn overview(s: &Page) -> Markup {
             strong{(r.engine.label()) @if r.engine==GameEngine::StarveJit{small{"v"(&s.summary.package.version)}}}
             span.ribbon-detail{(component_summary(s)) @if r.engine==GameEngine::StarveJit&&!s.summary.lab {" · "(if live{st.tuning.label()}else{r.tuning.label()})}}
             span.ribbon-action{(if s.locked(){"引擎详情"}else{"切换引擎"})(icon("right"))}
+        }
+        @if !s.summary.lab{
+            section id="live-performance" data-stamp=(performance::stamp(st)){(performance::card(s))}
         }
         div.section-row{h2{"世界状态"} (button("go","world","tune","世界设置","quiet small",false))}
         section.worlds{

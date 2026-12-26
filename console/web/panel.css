@@ -569,10 +569,58 @@ fieldset{border:0;padding:0;min-inline-size:0}
 .mod-pager{margin:0 0 12px;justify-content:flex-start}.mod-pager small{margin-right:auto}
 #mod-results,#option-results{min-width:0}
 .tuning-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.tuning-grid.dual{grid-template-columns:repeat(2,minmax(0,1fr))}
+.tune-actions{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 16px}
+.tune-heading{margin:22px 0 12px;font-size:15px}
+@media(max-width:700px){.tuning-grid.dual{grid-template-columns:1fr}}
 .tuning-grid .sj-choice[aria-pressed=true]{background:#eff8f3;border-color:#459376;box-shadow:inset 0 0 0 1px #459376}
 .tuning-grid [aria-pressed=true] .sj-check{background:var(--primary);border-color:var(--primary);color:white}
 .tuning-note{margin-top:12px}.savebar .row{flex-wrap:wrap;justify-content:flex-end}
 @media(max-width:1030px){.tuning-grid{grid-template-columns:1fr}.net-copy{display:grid;gap:3px}}
+.perf-panel{margin-top:16px;overflow:hidden;font-variant-numeric:tabular-nums}
+.perf-heading,.perf-title,.perf-live{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.perf-heading,.perf-title{justify-content:space-between}
+.perf-heading{padding:16px 20px 12px}
+.perf-heading .perf-title{justify-content:flex-start}
+.perf-panel small,.perf-panel p,.perf-plot span,.perf-window>span,.perf-pings>span{font-size:12px;color:var(--sub);line-height:1.65}
+.perf-panel .perf-empty{padding:0 20px 16px;font-size:13px}
+.perf-live{gap:10px;padding:0 20px 16px;align-items:stretch}
+.perf-window,.perf-pings{padding:11px 14px;border-radius:10px;min-width:0;background:#f2f7f4}
+.perf-window{display:grid;flex:1 1 200px;align-content:center}
+.perf-window strong{font-size:23px;line-height:1.4;color:var(--strong)}
+.perf-window small,.perf-plot small{font-weight:400}
+.perf-pings{flex:1.3 1 236px;display:grid;gap:4px;align-content:center}
+.perf-people{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:5px 14px;max-height:110px;overflow:auto}
+.perf-people>div{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;min-width:0}
+.perf-people span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.perf-people strong{white-space:nowrap;color:var(--strong)}
+.perf-results{display:grid;grid-template-columns:1.06fr 1fr;border-top:1px solid var(--line)}
+.perf-results>div{padding:16px 20px;min-width:0}
+.perf-trends{border-left:1px solid var(--line)}
+.perf-panel .perf-policy,.perf-panel .perf-goal{display:grid;margin:8px 0;color:var(--sub)}
+.perf-panel .perf-goal{display:block;color:var(--strong);background:#eaf6ef;padding:6px 10px;border-radius:7px;font-size:13px}
+.perf-goal p{margin-top:3px}
+.perf-scroll{overflow:auto;scrollbar-width:thin}
+.perf-table{margin:4px 0;width:100%;font-size:12px;border-collapse:collapse;line-height:1.5;white-space:nowrap}
+.perf-table th,.perf-table td{font-weight:500;text-align:right;padding:5px 3px;border-bottom:1px solid #edf1ef}
+.perf-table th:first-child{text-align:left;padding-left:0}
+.perf-table thead th{font-weight:400;color:var(--sub)}
+.perf-table td:last-child{font-weight:650;padding-right:0}
+.perf-down{color:var(--primary)}.perf-up{color:#b54d32}
+.perf-plot{display:grid;grid-template-columns:74px minmax(45px,1fr) auto;align-items:center;gap:10px;margin:9px 0}
+.perf-plot strong{min-width:9em;text-align:right;font-size:12px;white-space:nowrap}
+.perf-plot svg{width:100%;height:26px;fill:#68ae93;border-bottom:1px solid var(--line)}
+.perf-plot:nth-of-type(even) svg{fill:#6698ab}
+.perf-plot rect:hover{fill:var(--strong)}
+.perf-line{border-bottom:1px dashed #c5d4ce}
+.perf-foot{margin-top:10px}
+.perf-legend{padding:11px 20px 14px;border-top:1px solid var(--line)}
+@media(max-width:1110px){.perf-results{grid-template-columns:1fr}.perf-trends{border-left:0;border-top:1px solid var(--line)}}
+@media(max-width:660px){
+  .perf-results>div,.perf-heading,.perf-panel .perf-empty,.perf-legend,.perf-live{padding-left:14px;padding-right:14px}
+  .perf-title,.perf-heading{gap:4px 12px}.perf-window{flex-basis:116px;padding:10px}.perf-window strong{font-size:20px}
+  .perf-plot{gap:5px;grid-template-columns:64px minmax(32px,1fr) auto}.perf-plot strong{min-width:0}.perf-table{font-size:11px}
+}
 @media(max-width:660px){
   .net-panel{margin-top:12px;padding:13px}.net-summary{gap:8px}.net-symbol{display:none}
   .net-actions .btn{font-size:12px;padding:5px 9px}.net-rows{grid-template-columns:1fr;gap:6px}

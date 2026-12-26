@@ -126,7 +126,6 @@ fn field(s: &mut Page, k: &str, v: String, b: bool) -> bool {
         "voting" => r.voting = b,
         "lan" => r.lan = b,
         "offline" => r.offline = b,
-        "split_threads" => r.split_threads = b,
         "steam_group" => r.steam_group = v,
         "group_only" => r.group_only = b,
         "group_admins" => r.group_admins = b,
@@ -960,10 +959,23 @@ pub fn click(act: &str, id: &str) {
                 if s.locked() || s.summary.lab || s.room.engine != GameEngine::StarveJit {
                     return;
                 }
-                s.room.tuning = match id {
-                    "balanced" => Tuning::Balanced,
-                    "compact" => Tuning::Compact,
-                    "standard" => Tuning::Standard,
+                let mode = s.room.tuning;
+                match id {
+                    "balanced" => s.room.tuning = Tuning::from_switches(!mode.cpu(), mode.memory()),
+                    "compact" => s.room.tuning = Tuning::from_switches(mode.cpu(), !mode.memory()),
+                    "dual" | "standard" => {
+                        s.room.tuning = if id == "dual" {
+                            Tuning::Combined
+                        } else {
+                            Tuning::Standard
+                        };
+                        s.room.auto_threads = id == "dual" && s.room.caves;
+                        s.room.split_threads = false;
+                    }
+                    "auto" | "fixed" | "system" if s.room.caves => {
+                        s.room.auto_threads = id == "auto";
+                        s.room.split_threads = id == "fixed";
+                    }
                     _ => return,
                 };
                 s.dirty = s.creating || !s.summary.rooms.iter().any(|old| old == &s.room);

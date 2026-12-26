@@ -35,7 +35,7 @@ pub fn profile(room: &Room, guest: bool) -> Tuning {
 #[cfg(any(target_os = "linux", test))]
 pub fn tune(cmd: &mut std::process::Command, policy: Tuning) {
     // These are compilation budgets, never limits on Lua execution time.
-    // Leave the stock GC, JIT promotion, entity ordering and callbacks intact.
+    // Do not alter GC behaviour, T2 promotion, table layout or callbacks.
     match policy {
         Tuning::Standard => (),
         Tuning::Balanced => {
@@ -43,11 +43,19 @@ pub fn tune(cmd: &mut std::process::Command, policy: Tuning) {
                 .env("STARVEJIT_SLAB_RESERVE_MB", "16")
                 .env("MALLOC_ARENA_MAX", "4");
         }
-        Tuning::Compact => {
+        Tuning::Compact | Tuning::Combined => {
+            // Keep the legacy Compact behaviour. With both switches on,
+            // spend the balanced budget on repeatedly used methods rather
+            // than filling the smaller pool with one-off mod setup code.
+            if policy == Tuning::Combined {
+                cmd.env("STARVEJIT_JIT_FRAME_BUDGET_US", "2500")
+                    .env("STARVEJIT_MJIT_HOTFUNC", "8");
+            } else {
+                cmd.env("STARVEJIT_JIT_FRAME_BUDGET_US", "2000");
+            }
             // The upstream Linux injector otherwise asks glibc to keep large
             // arenas after transient bursts. Let glibc release them sooner.
-            cmd.env("STARVEJIT_JIT_FRAME_BUDGET_US", "2000")
-                .env("STARVEJIT_SLAB_RESERVE_MB", "8")
+            cmd.env("STARVEJIT_SLAB_RESERVE_MB", "8")
                 .env("STARVEJIT_MJIT_MAX_MB", "64")
                 .env("STARVEJIT_NO_MALLOPT", "1")
                 .env("MALLOC_ARENA_MAX", "2")
@@ -211,6 +219,39 @@ mod tests {
             .get_envs()
             .any(|(name, value)| name == "STARVEJIT_SLAB_RESERVE_MB"
                 && value == Some(std::ffi::OsStr::new("8"))));
+        assert!(!r.auto_threads && !r.split_threads);
+        r.tuning = Tuning::from_switches(true, true);
+        let wire = serde_json::to_value(&r).unwrap();
+        assert_eq!(wire["tuning"], "compact");
+        assert_eq!(wire["balance_cpu"], true);
+        assert_eq!(
+            serde_json::from_value::<Room>(wire).unwrap().tuning,
+            Tuning::Combined
+        );
+        let old: Room =
+            serde_json::from_str(r#"{"id":2,"tuning":"compact","split_threads":true}"#).unwrap();
+        assert!(old.split_threads && !old.auto_threads && old.tuning == Tuning::Compact);
+        let mut paired = std::process::Command::new("unused");
+        tune(&mut paired, profile(&r, false));
+        for (key, val) in [
+            ("STARVEJIT_JIT_FRAME_BUDGET_US", "2500"),
+            ("STARVEJIT_MJIT_HOTFUNC", "8"),
+            ("STARVEJIT_SLAB_RESERVE_MB", "8"),
+            ("STARVEJIT_MJIT_MAX_MB", "64"),
+            ("MALLOC_ARENA_MAX", "2"),
+        ] {
+            assert!(paired
+                .get_envs()
+                .any(|(k, v)| k == key && v == Some(std::ffi::OsStr::new(val))));
+        }
+        for mode in [
+            Tuning::Standard,
+            Tuning::Balanced,
+            Tuning::Compact,
+            Tuning::Combined,
+        ] {
+            assert_eq!(Tuning::from_switches(mode.cpu(), mode.memory()), mode);
+        }
         r.engine = GameEngine::Stock;
         assert_eq!(profile(&r, false), Tuning::Standard);
         assert_eq!(

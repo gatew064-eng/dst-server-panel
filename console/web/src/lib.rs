@@ -147,7 +147,14 @@ impl Page {
         self.preview = String::new();
         self.group.clear();
     }
-    fn ingest(&mut self, v: Status) {
+    fn ingest(&mut self, mut v: Status) {
+        if v.performance.is_none()
+            && v.performance_revision != 0
+            && self.status.room == v.room
+            && self.status.performance_revision == v.performance_revision
+        {
+            v.performance = self.status.performance.clone();
+        }
         if !v.active
             || self.status.room != v.room
             || self.status.uptime > v.uptime
@@ -374,7 +381,18 @@ async fn update(id: u32, serial: u64) -> Web<bool> {
         return Ok(false);
     }
     let logs = state(|s| s.route == "logs");
-    let suffix = if logs { "" } else { "?view=live" };
+    let suffix = if logs {
+        String::new()
+    } else {
+        let rev = state(|s| {
+            if s.status.room == id && s.status.performance.is_some() {
+                s.status.performance_revision
+            } else {
+                0
+            }
+        });
+        format!("?view=live&seen={rev}")
+    };
     let st: Status = read(&format!("status/{id}{suffix}")).await?;
     Ok(state(|s| {
         if s.serial == serial && s.room.id == id && (logs || s.route != "logs") {

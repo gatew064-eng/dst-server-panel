@@ -2,7 +2,7 @@
   <img src="docs/campfire.png" width="100%" alt="营火 Campfire · 饥荒联机版专用服务器管理面板">
 </p>
 
-<h3 align="center">营火 2.0　·　点起营火，等朋友们回来过冬。</h3>
+<h3 align="center">营火 2.1　·　点起营火，等朋友们回来过冬。</h3>
 
 <p align="center">
   一行命令部署到 Ubuntu，在浏览器里管理地面、洞穴、创意工坊和存档。<br>
@@ -18,17 +18,19 @@
   <a href="https://github.com/gatew064-eng/dst-server-panel/releases/latest">下载正式版</a>
 </p>
 
-## 2.0 这一版
+## 2.1　四个人，两个世界，一台小主机
 
-**从一台 2 核、4 GiB 主机开始。** 在「StarveJIT 引擎」里选择资源策略，在「运行概览」里确认两个世界的状态并检查游戏端口。老房间升级后保留原有设置，新增调优由管理员选择。
+**一人在洞穴探路，三个人在地面守家。** 现在可以让两个世界按负载分配主线程，同时控制大型模组的编译和内存开销。老房间沿用原策略，准备好再切换。
 
-| 你想解决的问题 | 在哪操作 |
+| 想做什么 | 在哪操作 |
 | --- | --- |
-| 大量加载或初次进入新区时卡顿 | 试用「双核均衡」，限制单帧用于编译的时间。需要时再单独试用主线程分配。 |
-| 大型模组多、内存紧张 | 试用「多模组省内存」，观察两个分片的 PSS、Lua 堆和换出量。 |
-| 配置保存了，朋友还搜不到 | 使用「保存并启动」，等待地面就绪，再到「联机检查」核对端口。最后请朋友从外网加入。 |
+| 同时优化 CPU 和内存 | 停服后打开「StarveJIT 引擎 → 套用 2 核 4G 预设」，再「保存并启动」。双世界预设会同时打开双核均衡、多模组省内存和自动分配。 |
+| 看这次切换值不值 | 升级到 2.1 后先用原策略正常游玩，再套用预设。两边各累计至少 60 秒匹配样本，首页就会显示 CPU、PSS、长帧率和玩家延迟的变化。 |
+| 追踪一个长档 | 打开「运行概览 → 运行质量」。地面和洞穴分别显示长帧，四人时长和各季采样天数单独统计。关掉浏览器，服务器继续记录。 |
 
-[查看资源策略的取舍](docs/LOW_SPEC.md)　·　[查看已验证范围](docs/VALIDATION.md)　·　[从 1.x 升级](#更新与回退)
+**四人连玩两个完整四季是优化目标。** 当前已完成离线验证，尚无 2 核 4 GiB 低频云主机搭配大型模组的四人全程实测。首页只展示你自己房间的观测数据。
+
+[双核主机实用指南](docs/LOW_SPEC.md)　·　[查看已验证范围](docs/VALIDATION.md)　·　[更新与回退](#更新与回退)
 
 ## 快速安装
 
@@ -40,10 +42,10 @@
 curl -fsSL https://github.com/gatew064-eng/dst-server-panel/releases/latest/download/install.sh | bash
 ```
 
-**镜像加速**　访问 GitHub 困难时，改用这条命令安装 v2.0.0。
+**镜像加速**　访问 GitHub 困难时，改用这条命令安装 v2.1.0。
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.0.0/install.sh | bash -s -- --mirror https://gh-proxy.com
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.1.0/install.sh | bash -s -- --mirror https://gh-proxy.com
 ```
 
 两条命令任选其一。加速版通过 jsDelivr 获取脚本，优先从 gh-proxy.com 下载运行包。安装器会核对文件大小和 SHA-256。只使用你信任的脚本来源。
@@ -83,7 +85,7 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.0.0/inst
 
 | 环境 | 当前验证范围 |
 | --- | --- |
-| 营火 2.0.0 | 已完成 Linux x86-64 与 WebAssembly 构建和离线功能检查。尚未实测双核 ECS 上的多人性能和公网联机。 |
+| 营火 2.1.0 | Linux x86-64 与 WebAssembly 构建、离线调度、Lua 采集和跨重启统计检查。没有用离线样本估算实服性能收益。 |
 | Ubuntu 24.04.3 LTS · x86-64 | 1.x 曾在本地 2 核、4 GiB 虚拟机完成专服安装、面板升级、离线双世界启动、引擎加载、读档和保存。 |
 | Ubuntu 22.04 LTS · x86-64 | 按系统依赖判断可用，本次未上机验证。新部署建议选 24.04 LTS。 |
 | 公网多人联机 | 原版客户端加入、玩家往返洞穴、断线重连和大型模组组合尚未在这套环境实测。 |
@@ -120,10 +122,10 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.0.0/inst
 
 **v1.4.0 及以上托管版**　保存世界并停止所有房间，在「更新中心 → 营火管理面板」点击「一键更新」。网页会自动重连。如果新版无法通过原密钥登录、房间读取和版本检查，服务会自动回退。成功后也可以在同一位置恢复上个面板版本。
 
-**需要新版终端工具或旧面板无法访问 GitHub**　网页更新仅替换程序。要一并安装 v2.0.0 的证书、诊断和服务管理工具，先保存、备份并停止全部房间，等待下载结束或取消任务，再在已托管的服务器上执行下面一条命令。
+**需要新版终端工具或旧面板无法访问 GitHub**　网页更新仅替换程序。要一并安装 v2.1.0 的证书、诊断和服务管理工具，先保存、备份并停止全部房间，等待下载结束或取消任务，再在已托管的服务器上执行下面一条命令。
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.0.0/install.sh | bash -s -- --mirror https://gh-proxy.com --upgrade
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.1.0/install.sh | bash -s -- --mirror https://gh-proxy.com --upgrade
 ```
 
 使用原地址和密钥登录。手动运行 `./start.sh` 的用户请先阅读[迁移说明](docs/CONNECT.md)。

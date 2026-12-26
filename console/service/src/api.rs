@@ -172,6 +172,7 @@ fn summary(s: &Server, user: MemberKey, focus: Option<u32>) -> Http {
 #[derive(serde::Deserialize)]
 struct StatusQuery {
     view: Option<String>,
+    seen: Option<u64>,
 }
 async fn status(
     State(s): State<App>,
@@ -195,6 +196,9 @@ async fn status(
                 }
             }
         }
+    }
+    if query.view.as_deref() == Some("live") && query.seen == Some(st.performance_revision) {
+        st.performance = None;
     }
     data(Ok(if query.view.as_deref() == Some("live") {
         st.without_logs()

@@ -25,6 +25,18 @@ fn index(p: &Layout) -> Index {
         .and_then(|s| serde_json::from_slice(&s).ok())
         .unwrap_or_default()
 }
+// Only include locally recorded revisions for mods used by this room.
+// Do not poll the workshop from the performance recorder.
+#[cfg(target_os = "linux")]
+pub(super) fn revisions(p: &Layout, r: &Room) -> Vec<(u64, String)> {
+    let mut saved = index(p);
+    r.enabled_mods()
+        .map(|m| {
+            let stamp = saved.remove(&m.id).unwrap_or_default();
+            (stamp.updated, stamp.revision)
+        })
+        .collect()
+}
 fn v1(game: &Path, id: &str) -> PathBuf {
     game.join("mods").join(format!("workshop-{id}"))
 }

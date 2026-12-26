@@ -30,9 +30,9 @@ install -m 755 target/x86_64-unknown-linux-musl/release/dst-console ../bin/dst-c
 
 ## 项目结构
 
-2.0 的浏览器请求 `/api/state?focus=<房间编号>` 获取授权范围内的房间索引和一份完整草稿，`/api/status/<编号>?view=live` 省略分片日志。不带查询参数的接口保留旧响应。联机检查使用 `/api/sockets/<编号>`，只检查面板自行启动的进程。
+浏览器请求 `/api/state?focus=<房间编号>` 获取授权范围内的房间索引和一份完整草稿，`/api/status/<编号>?view=live` 省略分片日志。2.1 的浏览器还会传递已缓存的 `seen=<performance_revision>`，同一房间版本未变时省略性能摘要。不带查询参数的接口保留完整响应。联机检查使用 `/api/sockets/<编号>`，只检查面板自行启动的进程。
 
-`service/src/resources.rs` 实现分片启动参数、精简运行数据和 UDP 绑定核对。`service/src/placement.rs` 负责两个主线程的可选分配与恢复。`service/build.rs` 在构建时生成静态资源的 gzip 副本和内容校验标识。
+`service/src/resources.rs` 实现分片启动参数、精简运行数据和 UDP 绑定核对。`service/src/placement.rs` 负责按负载或固定分配两个主线程及恢复原设置。`service/src/telemetry.rs` 按完整批次读取游戏控制台统计，`history.rs` 汇总有界历史，`web/src/views/performance.rs` 在首页渲染结果。`service/build.rs` 在构建时生成静态资源的 gzip 副本和内容校验标识。
 
 | 路径 | 功能 |
 | --- | --- |

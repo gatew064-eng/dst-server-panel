@@ -93,23 +93,27 @@ fn read_num(src: &str, field: &str) -> u64 {
         .and_then(|s| s.parse().ok())
         .unwrap_or(0)
 }
-fn load(pid: u32) -> (u64, u64) {
+fn load(pid: u32) -> (u64, u64, Option<u64>, Option<usize>) {
     let txt = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-    let ticks: u64 = txt
+    let (ticks, cpu) = txt
         .rsplit_once(") ")
         .map(|(_, s)| {
-            s.split_whitespace()
-                .skip(11)
-                .take(2)
-                .filter_map(|v| v.parse::<u64>().ok())
-                .sum()
+            // Field 3 follows the final ') '. utime + stime are 14 and
+            // 15. The last CPU of the process leader is field 39.
+            let mut f = s.split_ascii_whitespace();
+            let user = f.nth(11).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+            let sys = f.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+            (
+                user.saturating_add(sys),
+                f.nth(23).and_then(|v| v.parse().ok()),
+            )
         })
-        .unwrap_or(0);
-    let ns = fs::read_to_string(format!("/proc/{pid}/schedstat"))
-        .ok()
-        .and_then(|s| s.split_whitespace().next()?.parse().ok())
-        .unwrap_or(0);
-    (ticks, ns)
+        .unwrap_or_default();
+    let txt = fs::read_to_string(format!("/proc/{pid}/schedstat")).unwrap_or_default();
+    let mut f = txt.split_ascii_whitespace();
+    let ns = f.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let queued = f.next().and_then(|v| v.parse().ok());
+    (ticks, ns, queued, cpu)
 }
 // Only a launch receipt from this shard can confirm the selected engine.
 // A world reaching "ready", an installed library or a log mentioning a
@@ -162,6 +166,9 @@ struct Process {
     sample: Instant,
     ticks: u64,
     ns: u64,
+    queued: Option<u64>,
+    last_cpu: Option<usize>,
+    readings: crate::telemetry::Readings,
     start: Instant,
     last_check: Instant,
     last_memory: Option<Instant>,
@@ -175,28 +182,52 @@ impl Process {
         writeln!(input, "{str}")?;
         input.flush()
     }
-    fn inspect(&mut self, s: &mut Shard, r: &Room, i: usize, build: &str) -> io::Result<()> {
+    fn inspect(
+        &mut self,
+        s: &mut Shard,
+        r: &Room,
+        i: usize,
+        build: &str,
+        scanned: &mut bool,
+    ) -> io::Result<()> {
+        self.readings.refresh(s);
         let pid = self.child.id();
         let dt = self.sample.elapsed().as_secs_f64();
         if dt >= 1.0 {
-            let (ticks, ns) = load(pid);
-            s.cpu_sampled = ns > 0;
+            let (ticks, ns, queued, last_cpu) = load(pid);
+            s.cpu_sampled = self.ns > 0 && ns >= self.ns;
+            self.last_cpu = last_cpu;
+            s.wait = queued
+                .zip(self.queued)
+                .and_then(|(n, p)| n.checked_sub(p))
+                .map(|delta| (delta as f64 / (1_000_000. * dt)).min(1000.).round() / 10.);
+            self.queued = queued;
             let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
             s.cpu = (ticks.saturating_sub(self.ticks) as f64 * 1000.0 / (hz * dt)).round() / 10.;
-            s.main = (ns.saturating_sub(self.ns) as f64 / (1_000_000. * dt))
-                .min(1000.)
-                .round()
-                / 10.;
+            s.main = if s.cpu_sampled {
+                (ns.saturating_sub(self.ns) as f64 / (1_000_000. * dt))
+                    .min(1000.)
+                    .round()
+                    / 10.
+            } else {
+                0.
+            };
             self.sample = Instant::now();
             self.ticks = ticks;
             self.ns = ns;
             // Walking the page tables is expensive on a modded process.
             // Sample CPU frequently, memory on its own slower clock.
             let seconds = resources::sample_period(s.paused, s.state == "starting");
-            if self
-                .last_memory
-                .is_none_or(|last| last.elapsed().as_secs() >= seconds)
+            // Don't walk both multi-mod address spaces in one burst.
+            // Under contention defer one pass by at most four seconds.
+            let due = self.last_memory.map(|last| last.elapsed().as_secs());
+            if !*scanned
+                && due.is_none_or(|age| {
+                    age >= seconds
+                        && (s.main < 85. && s.wait.unwrap_or(0.) < 5. || age >= seconds + 4)
+                })
             {
+                *scanned = true;
                 self.last_memory = Some(Instant::now());
                 if let Ok(text) = fs::read_to_string(format!("/proc/{pid}/smaps_rollup")) {
                     let mib = |kb: u64| (kb as f64 / 102.4).round() / 10.;
@@ -248,6 +279,9 @@ impl Process {
             if line.is_empty() {
                 continue;
             }
+            if self.readings.ingest(line, s, i) {
+                continue;
+            }
             observe(s, line, build);
             // This is only a registration message, never proof that a
             // player can get through the provider's UDP firewall.
@@ -263,10 +297,12 @@ impl Process {
                 s.registered = true;
             }
             if line.contains("Sim paused") {
+                self.readings.pause_transition(s);
                 s.paused = true
             }
             if line.contains("Sim unpaused") {
                 if s.paused {
+                    self.readings.pause_transition(s);
                     self.last_check = Instant::now() - Duration::from_secs(20);
                     self.last_memory = None;
                 }
@@ -297,43 +333,6 @@ impl Process {
                     s.engine_note = "游戏已就绪，未收到该分片的引擎加载回执".into();
                 }
                 s.state = "ready".into()
-            }
-            if let Some((_, tail)) = line.split_once("CAMP_HEAP\t") {
-                s.lua_mib = tail
-                    .trim()
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|v| v.is_finite() && *v > 0. && *v < 1.0e12)
-                    .map(|kib| (kib / 102.4).round() / 10.);
-                continue;
-            }
-            if let Some((_, tail)) = line.split_once("CAMP_BEGIN\t") {
-                s.days = tail.trim().parse().ok();
-                s.players.clear();
-                s.lua_mib = None;
-                continue;
-            }
-            if let Some((_, tail)) = line.split_once("CAMP_PLAYER\t") {
-                let vals: Vec<_> = tail.splitn(3, '\t').collect();
-                if vals.len() == 3
-                    && vals[0].starts_with("KU_")
-                    && valid_key(vals[0])
-                    && s.players.len() < 64
-                {
-                    s.players.push(Player {
-                        id: vals[0].into(),
-                        name: vals[2].chars().take(60).collect(),
-                        prefab: vals[1].chars().take(40).collect(),
-                        world: WORLDS[i].into(),
-                    })
-                }
-                continue;
-            }
-            if line.contains("CAMP_BEGIN")
-                || line.contains("CAMP_PLAYER")
-                || line.contains("CAMP_HEAP")
-            {
-                continue;
             }
             let lower = line.to_ascii_lowercase();
             if [
@@ -378,7 +377,8 @@ impl Process {
     }
     fn query(&mut self) -> io::Result<()> {
         self.last_check = Instant::now();
-        self.send(r#"if TheWorld then print("CAMP_BEGIN",TheWorld.state.cycles+1) for _,v in pairs(TheNet:GetClientTable() or {}) do if v.userid and v.userid~="" and not v.dedicated then print("CAMP_PLAYER",v.userid,v.prefab or "-",(string.gsub(v.name or "?","%c"," "))) end end local ok,k=pcall(function() return collectgarbage("count") end) if ok and type(k)=="number" then print("CAMP_HEAP",k) end end"#)
+        let request = self.readings.query();
+        self.send(&request)
     }
     fn close(&mut self, ready: bool) -> io::Result<()> {
         if self.closing || !ready {
@@ -529,6 +529,9 @@ impl<'a> Engine<'a> {
             ticks: 0,
             last_memory: None,
             ns: 0,
+            queued: None,
+            last_cpu: None,
+            readings: Default::default(),
             closing: false,
             udp_failed: false,
             last_check: Instant::now() - Duration::from_secs(20),
@@ -663,12 +666,13 @@ impl<'a> Engine<'a> {
         let mem = fs::read_to_string("/proc/meminfo").unwrap_or_default();
         self.state.total_mib = read_num(&mem, "MemTotal:") / 1024;
         self.state.free_mib = read_num(&mem, "MemAvailable:") / 1024;
+        let mut scanned = false;
         for i in 0..2 {
             let Some(proc) = self.child[i].as_mut() else {
                 continue;
             };
             let shard = &mut self.state.shards[i];
-            if let Err(e) = proc.inspect(shard, self.room, i, &self.state.version) {
+            if let Err(e) = proc.inspect(shard, self.room, i, &self.state.version, &mut scanned) {
                 self.manual = e.to_string()
             }
             if proc.udp_failed && !proc.closing {
@@ -790,17 +794,49 @@ impl<'a> Engine<'a> {
             ("running", "世界已就绪")
         };
         self.state.phase = phase.into();
-        if self.room.split_threads
+        // Use the game's own roster. Never run a frame task on an empty
+        // server, nor on a paused or stopping shard.
+        if !self.paths.guest && !self.exiting {
+            let occupied = self
+                .state
+                .shards
+                .iter()
+                .any(|s| !s.players.is_empty() && s.roster_age.is_some_and(|age| age <= 40));
+            for (proc, s) in self.child.iter_mut().zip(&mut self.state.shards) {
+                if let Some(proc) = proc.as_mut().filter(|p| !p.closing && s.state == "ready") {
+                    if let Some(cmd) = proc.readings.watch(occupied && !s.paused) {
+                        s.frames = None;
+                        let _ = proc.send(cmd);
+                    }
+                }
+            }
+        }
+        if (self.room.split_threads || self.room.auto_threads)
             && self.room.engine == GameEngine::StarveJit
             && self.room.caves
             && !self.paths.guest
         {
             let ids = std::array::from_fn(|i| self.child[i].as_ref().map_or(0, |p| p.child.id()));
+            let loads = self.room.auto_threads.then(|| {
+                std::array::from_fn(|i| {
+                    let shard = &self.state.shards[i];
+                    if !shard.cpu_sampled || shard.paused {
+                        return crate::placement::Load::default();
+                    }
+                    crate::placement::Load {
+                        main: shard.main,
+                        queued: shard.wait.unwrap_or(0.),
+                        last_cpu: self.child[i].as_ref().and_then(|p| p.last_cpu),
+                    }
+                })
+            });
             if let Some(note) = self.placement.update(
                 &mut crate::placement::Linux,
                 ids,
                 phase == "running",
                 self.state.cpus,
+                loads,
+                self.state.uptime,
             ) {
                 self.state.placement = note;
             }

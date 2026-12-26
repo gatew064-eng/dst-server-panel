@@ -5,6 +5,8 @@ mod catalog;
 mod engine;
 #[cfg(windows)]
 mod guest;
+#[cfg(any(target_os = "linux", test))]
+mod history;
 #[cfg(target_os = "linux")]
 mod https;
 mod install;
@@ -18,6 +20,8 @@ mod placement;
 mod resources;
 mod runtime;
 mod storage;
+#[cfg(any(target_os = "linux", test))]
+mod telemetry;
 use axum::{
     extract::Request,
     http::{header, StatusCode},

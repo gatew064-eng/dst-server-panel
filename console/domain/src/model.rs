@@ -67,10 +67,13 @@ pub struct Room {
     #[serde(default)]
     pub engine: GameEngine,
     // Missing in pre-2.0 rooms. A panel upgrade must not change game policy.
-    #[serde(default)]
+    #[serde(flatten, with = "stored_tuning")]
     pub tuning: Tuning,
     #[serde(default)]
     pub split_threads: bool,
+    // Separate from the v2.0 opt-in fixed affinity flag. Auto takes precedence.
+    #[serde(default)]
+    pub auto_threads: bool,
     pub seeded: bool,
     pub memory: u32,
     pub cores: u8,
@@ -80,6 +83,34 @@ pub struct Room {
     pub auto_mods: bool,
 }
 pub const SJ_VERSION: &str = "1.2.12";
+// A v2.0 rollback must still be able to read a room saved with both
+// switches on. Retain the recognized compact profile and add one flag.
+mod stored_tuning {
+    use super::Tuning;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    #[derive(Default, Serialize, Deserialize)]
+    #[serde(default)]
+    struct Flags {
+        tuning: Tuning,
+        balance_cpu: bool,
+    }
+    pub fn serialize<S: Serializer>(mode: &Tuning, s: S) -> Result<S::Ok, S::Error> {
+        let both = *mode == Tuning::Combined;
+        Flags {
+            tuning: if both { Tuning::Compact } else { *mode },
+            balance_cpu: both,
+        }
+        .serialize(s)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Tuning, D::Error> {
+        let flags = Flags::deserialize(d)?;
+        Ok(if flags.balance_cpu && flags.tuning == Tuning::Compact {
+            Tuning::Combined
+        } else {
+            flags.tuning
+        })
+    }
+}
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Tuning {
@@ -87,20 +118,37 @@ pub enum Tuning {
     Standard,
     Balanced,
     Compact,
+    Combined,
 }
 impl Tuning {
+    pub fn cpu(self) -> bool {
+        matches!(self, Self::Balanced | Self::Combined)
+    }
+    pub fn memory(self) -> bool {
+        matches!(self, Self::Compact | Self::Combined)
+    }
+    pub fn from_switches(cpu: bool, memory: bool) -> Self {
+        match (cpu, memory) {
+            (true, true) => Self::Combined,
+            (true, false) => Self::Balanced,
+            (false, true) => Self::Compact,
+            (false, false) => Self::Standard,
+        }
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Standard => "引擎默认",
             Self::Balanced => "双核均衡",
             Self::Compact => "多模组省内存",
+            Self::Combined => "双核均衡 + 多模组省内存",
         }
     }
     pub fn description(self) -> &'static str {
         match self {
-            Self::Standard => "保留 StarveJIT 的默认编译和分配策略。旧房间升级后沿用此项。",
-            Self::Balanced => "每帧编译预算 2.5 ms，减少集中编译。每分片保留 16 MiB 预留池。适合先在双核主机试用。",
-            Self::Compact => "编译预算 2 ms，预留池 8 MiB，方法 JIT 代码池上限 64 MiB。优先回收空闲内存，可能增加重新分配和预热开销。",
+            Self::Standard => "保留 StarveJIT 的默认编译和分配策略。",
+            Self::Balanced => "每帧编译预算 2.5 ms，分散集中编译开销。每个世界预留 16 MiB。",
+            Self::Compact => "沿用 2.0 的省内存设置。编译预算 2 ms，预留池 8 MiB，方法 JIT 代码池上限 64 MiB，优先归还空闲内存。",
+            Self::Combined => "每帧编译预算 2.5 ms，低频函数延后编译。每个世界预留 8 MiB，方法 JIT 代码池上限 64 MiB，优先归还空闲内存。",
         }
     }
 }
@@ -233,6 +281,7 @@ impl Room {
             engine: GameEngine::StarveJit,
             tuning: Tuning::Standard,
             split_threads: false,
+            auto_threads: false,
             seeded: false,
             memory: 4096,
             cores: 2,
@@ -299,6 +348,17 @@ pub struct Player {
     pub id: String,
     pub prefab: String,
     pub world: String,
+    pub ping_ms: Option<u32>,
+}
+/// Gaps between consecutive world scheduler callbacks, in real milliseconds.
+/// No rendering, network tick or client frame-rate inference.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct FrameWindow {
+    pub total: u32,
+    pub long: u32,
+    pub severe: u32,
+    pub peak_ms: u32,
+    pub span_ms: u32,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -309,8 +369,12 @@ pub struct Shard {
     pub pss: f64,
     pub cpu: f64,
     pub main: f64,
+    pub wait: Option<f64>,
     pub cpu_sampled: bool,
     pub players: Vec<Player>,
+    pub roster_age: Option<u32>,
+    pub roster_seq: u64,
+    pub frames: Option<FrameWindow>,
     #[serde(skip_serializing_if = "empty_logs")]
     pub logs: Arc<Vec<String>>,
     pub game_port: u16,
@@ -325,6 +389,7 @@ pub struct Shard {
     pub native_opts: bool,
     pub paused: bool,
     pub days: Option<u32>,
+    pub season: Option<u8>,
 }
 fn empty_logs(lines: &[String]) -> bool {
     lines.is_empty()
@@ -360,6 +425,9 @@ pub struct Status {
     pub active: bool,
     pub tuning: Tuning,
     pub placement: String,
+    pub performance_revision: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub performance: Option<Arc<crate::Performance>>,
     pub last_save: Option<u64>,
 }
 impl Status {

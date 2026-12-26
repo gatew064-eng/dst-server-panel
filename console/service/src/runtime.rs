@@ -46,6 +46,8 @@ impl Runtime {
         layout.check_start(&r, &self.active())?;
         let lease = layout.jobs.enter()?;
         layout.sync_files(&r)?;
+        #[cfg(target_os = "linux")]
+        let config = crate::history::configuration(&r);
         // Linux launches from the files just committed. Backups copy those
         // files from disk. No game process needs the editor's object graph.
         #[cfg(target_os = "linux")]
@@ -90,7 +92,7 @@ impl Runtime {
                     }
                     #[cfg(target_os = "linux")]
                     {
-                        native(&dir, &r, &events, push)
+                        native(&dir, &r, &events, push, config)
                     }
                 })();
                 let mut end = match run {
@@ -174,6 +176,7 @@ fn native(
     r: &Room,
     events: &mpsc::Receiver<Action>,
     mut push: impl FnMut(Status),
+    config: [u8; 16],
 ) -> Any<Status> {
     use crate::engine::*;
     if r.auto_mods && r.enabled_mods().next().is_some() {
@@ -197,9 +200,26 @@ fn native(
         root: layout.root.clone(),
         guest: false,
     };
+    let engine_id = if r.engine == GameEngine::StarveJit {
+        crate::catalog::manifest(&p.sj_dir)?.version
+    } else {
+        String::from("stock")
+    };
     let mut engine = Engine::begin(p, r)?;
+    let key =
+        crate::history::environment(config, &engine.state, &engine_id, &layout.mod_revisions(r));
+    let mut history = crate::history::Recorder::open(
+        layout
+            .root
+            .join("logs")
+            .join(format!("performance-{}.json", r.id)),
+        r,
+        key,
+    );
     loop {
-        let st = engine.step().clone();
+        engine.step();
+        history.update(&mut engine.state, now());
+        let st = engine.state.clone();
         if !st.active {
             return Ok(st);
         }

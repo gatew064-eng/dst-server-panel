@@ -103,18 +103,33 @@ fn engine(s: &Page) -> Markup {
             }
             @if current==GameEngine::StarveJit && !s.summary.lab {
                 div.block{
-                    (title("主机资源策略","停服后选择并保存，下次启动应用到地面和洞穴。保留游戏逻辑、模组和网络频率。"))
-                    div.tuning-grid{
-                        @for (choice,key) in [(Tuning::Standard,"standard"),(Tuning::Balanced,"balanced"),(Tuning::Compact,"compact")] {
-                            button type="button" class="sj-choice" data-act="set-tuning" data-id=(key) aria-pressed=(s.room.tuning==choice) disabled[locked]{
-                                span.sj-title{strong{(choice.label())} span{(choice.description())}}
-                                span.sj-check{@if s.room.tuning==choice{(icon("check"))}}
+                    (title("主机资源策略","CPU 和内存可以同时开启。停服后保存，下次启动生效。游戏逻辑、模组和网络更新频率保持原样。"))
+                    @let mode=s.room.tuning;
+                    div.tune-actions{
+                        (button("set-tuning","dual","cpu","套用 2 核 4G 预设","small primary",locked))
+                        (button("set-tuning","standard","refresh","恢复引擎默认与系统调度","small quiet",locked))
+                    }
+                    div.tuning-grid.dual{
+                        @for (choice,key,on,desc) in [(Tuning::Balanced,"balanced",mode.cpu(),"为每个世界分摊机器码编译开销，减少大模组预热时的集中编译。"),(Tuning::Compact,"compact",mode.memory(),"缩小预留池和方法代码池，让分配器更早归还空闲内存。")] {
+                            button type="button" class="sj-choice" data-act="set-tuning" data-id=(key) aria-pressed=(on) disabled[locked]{
+                                span.sj-title{strong{(choice.label()) " · " (if on{"已开"}else{"已关"})} span{(desc)}}
+                                span.sj-check{@if on{(icon("check"))}}
                             }
                         }
                     }
-                    p.tuning-note{"预算只针对机器码编译。预留量和上限不代表实际节省量。如出现预热变慢或卡顿，停服后切回引擎默认。"}
+                    p.tuning-note{strong{(mode.label())}" · "(mode.description())" 预留量和上限不等于节省量。预热可能变慢，可在首页查看实际变化。"}
                     @if s.room.caves {
-                        (setting("分开地面与洞穴主线程","可选。仅在两个分片都就绪且恰好可用两颗逻辑 CPU 时生效。负载不均时可能更慢，默认由系统调度。","split_threads",s.room.split_threads))
+                        h3.tune-heading{"主线程分配"}
+                        @let active=if s.room.auto_threads{"auto"}else if s.room.split_threads{"fixed"}else{"system"};
+                        div.tuning-grid{
+                            @for (key,label,note) in [("system","系统调度","交给 Linux 自行分配。"),("auto","按负载自动分配","两边持续繁忙时分核，单边繁忙或空闲时恢复系统调度。"),("fixed","固定分核","地面与洞穴各固定一核，适合两边长期都有负载。")] {
+                                button type="button" class="sj-choice" data-act="set-tuning" data-id=(key) aria-pressed=(active==key) disabled[locked]{
+                                    span.sj-title{strong{(label)} span{(note)}}
+                                    span.sj-check{@if active==key{(icon("check"))}}
+                                }
+                            }
+                        }
+                        p.tuning-note{"仅在两个世界就绪且可用的逻辑 CPU 恰好为两颗时分核。预设会选择自动分配。"}
                         @if s.status.active && !s.status.placement.is_empty() {p.tuning-note{(&s.status.placement)}}
                     }
                 }

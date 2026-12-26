@@ -4,6 +4,7 @@ mod engine;
 mod placement;
 #[allow(dead_code)]
 mod resources;
+mod telemetry;
 use camp_core::*;
 use engine::{Engine, Paths, R};
 use std::{

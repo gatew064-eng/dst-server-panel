@@ -319,6 +319,10 @@ impl Layout {
         self.jobs.finish(result.clone());
         result.map(|_| true).map_err(Into::into)
     }
+    #[cfg(target_os = "linux")]
+    pub(crate) fn mod_revisions(&self, r: &Room) -> Vec<(u64, String)> {
+        workshop::revisions(self, r)
+    }
 }
 
 #[cfg(test)]
