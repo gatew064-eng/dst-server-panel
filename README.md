@@ -2,11 +2,11 @@
   <img src="docs/campfire.png" width="100%" alt="营火 Campfire · 饥荒联机版专用服务器管理面板">
 </p>
 
-<h3 align="center">营火 2.1　·　点起营火，等朋友们回来过冬。</h3>
+<h3 align="center">营火 2.2　·　点起营火，等朋友们回来过冬。</h3>
 
 <p align="center">
   一行命令部署到 Ubuntu，在浏览器里管理地面、洞穴、创意工坊和存档。<br>
-  由 Rust 构建，内置 StarveJIT。关掉电脑，朋友们也能继续冒险。
+  Rust 面板，三种引擎选择。关掉电脑，朋友们也能继续冒险。
 </p>
 
 <p align="center">
@@ -18,19 +18,22 @@
   <a href="https://github.com/gatew064-eng/dst-server-panel/releases/latest">下载正式版</a>
 </p>
 
-## 2.1　四个人，两个世界，一台小主机
+## 2.2　四个人，两个世界，一台小主机
 
-**一人在洞穴探路，三个人在地面守家。** 现在可以让两个世界按负载分配主线程，同时控制大型模组的编译和内存开销。老房间沿用原策略，准备好再切换。
+**一个人下洞探路，三个人在地面守家。** 这次我们把优化做进了运行游戏脚本的虚拟机。营火版能在常用字段命中时跳过重复查找，让模组数组少占一些空位，并分批归还闲置内存。
+
+> **升级不会自动换引擎。** 上游 StarveJIT、营火版和官方原版都可选。第一次切换建议备份存档，原有房间、地图与模组设置可继续使用。
 
 | 想做什么 | 在哪操作 |
 | --- | --- |
+| 试用新引擎 | 保存世界、备份并停服。打开「StarveJIT 引擎」，选择 **StarveJIT · 营火版**，保存并启动。首页显示「2 / 2 个分片已确认营火版 JIT」后，两个世界均已核对。 |
 | 同时优化 CPU 和内存 | 停服后打开「StarveJIT 引擎 → 套用 2 核 4G 预设」，再「保存并启动」。双世界预设会同时打开双核均衡、多模组省内存和自动分配。 |
-| 看这次切换值不值 | 升级到 2.1 后先用原策略正常游玩，再套用预设。两边各累计至少 60 秒匹配样本，首页就会显示 CPU、PSS、长帧率和玩家延迟的变化。 |
+| 单独看引擎带来的变化 | 先用上游 v1.2.12 正常游玩，再只切换引擎。两边各累计至少 60 秒有效样本，保持预设、游戏版本、模组和人数分布相同。首页显示主线程、进程 CPU、PSS、长帧和玩家延迟。 |
 | 追踪一个长档 | 打开「运行概览 → 运行质量」。地面和洞穴分别显示长帧，四人时长和各季采样天数单独统计。关掉浏览器，服务器继续记录。 |
 
 **四人连玩两个完整四季是优化目标。** 当前已完成离线验证，尚无 2 核 4 GiB 低频云主机搭配大型模组的四人全程实测。首页只展示你自己房间的观测数据。
 
-[双核主机实用指南](docs/LOW_SPEC.md)　·　[查看已验证范围](docs/VALIDATION.md)　·　[更新与回退](#更新与回退)
+[引擎改动与实测](docs/ENGINE.md)　·　[双核主机实用指南](docs/LOW_SPEC.md)　·　[查看已验证范围](docs/VALIDATION.md)　·　[更新与回退](#更新与回退)
 
 ## 快速安装
 
@@ -42,10 +45,10 @@
 curl -fsSL https://github.com/gatew064-eng/dst-server-panel/releases/latest/download/install.sh | bash
 ```
 
-**镜像加速**　访问 GitHub 困难时，改用这条命令安装 v2.1.0。
+**镜像加速**　访问 GitHub 困难时，改用这条命令安装 v2.2.0。
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.1.0/install.sh | bash -s -- --mirror https://gh-proxy.com
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.2.0/install.sh | bash -s -- --mirror https://gh-proxy.com
 ```
 
 两条命令任选其一。加速版通过 jsDelivr 获取脚本，优先从 gh-proxy.com 下载运行包。安装器会核对文件大小和 SHA-256。只使用你信任的脚本来源。
@@ -79,13 +82,13 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.1.0/inst
 
 ### 怎么确认引擎已启用？
 
-启动后看「运行概览」的绿色状态栏。双世界应显示 **2 / 2 个分片已确认 JIT 开启**。打开「引擎详情」，地面与洞穴应分别显示「StarveJIT 已加载 · JIT 开启」。仅地面的房间检查一个分片即可。安装校验只说明运行库完整，加载状态以本次进程的启动日志为准。
+在「运行概览 → 引擎详情」分别查看地面和洞穴。上游版需要收到当前分片的加载回执。营火版还要核对该进程实际映射的加载器和虚拟机，两项都通过才显示 **营火版 JIT 已开启**。单世界只需确认地面。安装成功和游戏就绪都不能单独证明 JIT 已启用。
 
-如果游戏刚更新，先到「更新中心」检查匹配的 StarveJIT。暂时没有兼容版本时，停服后选择「官方原版」并保存，再启动原有世界。
+营火版基于 StarveJIT v1.2.12，随面板更新。专服刚更新时，若营火版提示不兼容，可在「更新中心」查找匹配的上游版，或停服切回「官方原版」。
 
 | 环境 | 当前验证范围 |
 | --- | --- |
-| 营火 2.1.0 | Linux x86-64 与 WebAssembly 构建、离线调度、Lua 采集和跨重启统计检查。没有用离线样本估算实服性能收益。 |
+| 营火 2.2.0 | Linux x86-64 和网页构建、离线虚拟机对照、旧房间与统计兼容性。尚未在真实游戏进程里验证营火版双世界加载。 |
 | Ubuntu 24.04.3 LTS · x86-64 | 1.x 曾在本地 2 核、4 GiB 虚拟机完成专服安装、面板升级、离线双世界启动、引擎加载、读档和保存。 |
 | Ubuntu 22.04 LTS · x86-64 | 按系统依赖判断可用，本次未上机验证。新部署建议选 24.04 LTS。 |
 | 公网多人联机 | 原版客户端加入、玩家往返洞穴、断线重连和大型模组组合尚未在这套环境实测。 |
@@ -122,15 +125,15 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.1.0/inst
 
 **v1.4.0 及以上托管版**　保存世界并停止所有房间，在「更新中心 → 营火管理面板」点击「一键更新」。网页会自动重连。如果新版无法通过原密钥登录、房间读取和版本检查，服务会自动回退。成功后也可以在同一位置恢复上个面板版本。
 
-**需要新版终端工具或旧面板无法访问 GitHub**　网页更新仅替换程序。要一并安装 v2.1.0 的证书、诊断和服务管理工具，先保存、备份并停止全部房间，等待下载结束或取消任务，再在已托管的服务器上执行下面一条命令。
+**需要新版终端工具或旧面板无法访问 GitHub**　网页更新仅替换程序。要一并安装 v2.2.0 的证书、诊断和服务管理工具，先保存、备份并停止全部房间，等待下载结束或取消任务，再在已托管的服务器上执行下面一条命令。
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.1.0/install.sh | bash -s -- --mirror https://gh-proxy.com --upgrade
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.2.0/install.sh | bash -s -- --mirror https://gh-proxy.com --upgrade
 ```
 
 使用原地址和密钥登录。手动运行 `./start.sh` 的用户请先阅读[迁移说明](docs/CONNECT.md)。
 
-面板更新保留存档、模组及参数、房间配置、备份、密钥和证书。游戏专服、模组和引擎分别更新。[更新与回退指南](docs/UPDATES.md)
+面板更新保留存档、模组及参数、房间配置、备份、密钥和证书。游戏专服、模组和上游引擎分别更新。营火版虚拟机随面板发行。[更新与回退指南](docs/UPDATES.md)
 
 ## 低配主机建议
 
@@ -143,7 +146,7 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.1.0/inst
 | 来源项目 | 营火如何使用 |
 | --- | --- |
 | [DMP · miracleEverywhere/dst-management-platform-api](https://github.com/miracleEverywhere/dst-management-platform-api) | 房间与分片管理、创意工坊搜索、模组配置和受限 Lua 解析流程参考了 DMP。营火用 Rust 独立实现这些管理功能，运行时无需部署 DMP 后端或数据库。 |
-| [StarveJIT · f1sherb0y/StarveJIT](https://github.com/f1sherb0y/StarveJIT) | 营火内置 [StarveJIT v1.2.12 的 Linux x64 专服运行库](https://github.com/f1sherb0y/StarveJIT/releases/tag/v1.2.12) `libstarvejit.so` 和 `libstarvejit_dst.so`。这两份文件来自上游原始发行包。营火负责版本管理、游戏构建兼容性检查、启动和分片加载状态展示。 |
+| [StarveJIT · f1sherb0y/StarveJIT](https://github.com/f1sherb0y/StarveJIT) | 营火内置 [StarveJIT v1.2.12 的 Linux x64 专服运行库](https://github.com/f1sherb0y/StarveJIT/releases/tag/v1.2.12) `libstarvejit.so` 和 `libstarvejit_dst.so`。上游版原样保留两份文件。营火版复用上游加载器，单独从源码编译修改过的虚拟机，加入 Rust 回收和数组扫描代码。 |
 
 [查看参考代码、上游文件校验值和第三方许可证](THIRD_PARTY.md)
 

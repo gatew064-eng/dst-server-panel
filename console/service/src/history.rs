@@ -122,6 +122,8 @@ struct Day {
 #[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 struct Policy {
     engine: GameEngine,
+    #[serde(default)]
+    campfire_vm: bool,
     tuning: Tuning,
     auto: bool,
     fixed: bool,
@@ -131,6 +133,7 @@ impl Policy {
         let enabled = r.engine == GameEngine::StarveJit && r.caves;
         Self {
             engine: r.engine,
+            campfire_vm: r.uses_campfire(),
             tuning: crate::resources::profile(r, false),
             auto: enabled && r.auto_threads,
             fixed: enabled && !r.auto_threads && r.split_threads,
@@ -147,7 +150,12 @@ impl Policy {
         } else {
             "系统调度"
         };
-        format!("{} · {mode}", self.tuning.label())
+        let vm = if self.campfire_vm {
+            "营火版"
+        } else {
+            "上游版"
+        };
+        format!("{vm} · {} · {mode}", self.tuning.label())
     }
 }
 
@@ -440,10 +448,12 @@ impl Recorder {
         }
         self.dirty = true;
         self.unconfirmed = shards.iter().any(|s| {
-            !matches!(
-                (self.policy.engine, s.engine),
-                (GameEngine::Stock, LoadState::Stock) | (GameEngine::StarveJit, LoadState::Enabled)
-            )
+            (self.policy.campfire_vm && !s.campfire_loaded)
+                || !matches!(
+                    (self.policy.engine, s.engine),
+                    (GameEngine::Stock, LoadState::Stock)
+                        | (GameEngine::StarveJit, LoadState::Enabled)
+                )
         });
         if !self.unconfirmed {
             self.data
@@ -611,6 +621,18 @@ mod tests {
         let view = rec.data.dashboard(key, rec.policy, Some([2, 2]));
         assert_eq!(view.before.unwrap().avg.main, 70.);
         assert_eq!(view.current.unwrap().avg.main, 60.);
+        let prior = rec.policy;
+        r.campfire_vm = true;
+        assert_eq!(configuration(&r), conf);
+        rec.policy = Policy::of(&r);
+        assert!(prior != rec.policy);
+        assert!(rec.policy.label().contains("营火版"));
+        assert!(rec
+            .data
+            .case(key, [2, 2], rec.policy)
+            .before
+            .as_ref()
+            .is_some_and(|b| b.policy == prior));
         assert!(rec
             .data
             .dashboard(key, rec.policy, Some([4, 0]))

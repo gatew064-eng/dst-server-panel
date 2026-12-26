@@ -29,7 +29,14 @@
 | `libstarvejit_dst.so` | `5ada05bcfd600f9ff64aebcd2b855aed9dfc9c4d818211e38ee54e983c617d5d` |
 | `libstarvejit.so` | `01439c681057ec14fc88498c799775e8101d1ad031c0f1027b6d813129ed698d` |
 
-管理器内嵌的两个动态库来自上述压缩包，未修改二进制。无须运行上游安装脚本。上游说明中描述了默认故障上报行为。本管理器在启动 StarveJIT 时显式设置 `STARVEJIT_REPORTS=0`。
+上游版内嵌的两个动态库来自上述压缩包，未修改二进制。无须运行上游安装脚本。两种 StarveJIT 运行方式都显式设置 `STARVEJIT_REPORTS=0`。
+
+### 营火版的修改
+
+营火版复用上表的原始 `libstarvejit_dst.so`。独立的 `libstarvejit.so` 由营火项目从 [StarveJIT 的固定提交](https://github.com/f1sherb0y/StarveJIT/tree/b238f7c615f1eea7d01355f233d0e7856ce90f18/vm) 修改并编译，加入 Rust 辅助函数，调整字段查询、方法 JIT、回收与内存分配。该变体由营火项目独立发布和维护。
+
+- 营火版 v2.2.0 虚拟机共 1,637,112 字节，SHA-256 为 `16c9874dffc1c26773800fd55f187b313d6848d9f02ad2ca02bc3e769db5f05e`。
+- [源码补丁、Rust 实现和构建步骤](https://github.com/gatew064-eng/dst-server-panel/tree/v2.2.0/engines/Campfire-2.2.0) · [运行说明](docs/ENGINE.md)
 
 - [StarveJIT 授权与声明](licenses/StarveJIT.txt)
 - [LuaJIT、Lua 与 dlmalloc 声明](licenses/LuaJIT.txt)
@@ -46,7 +53,7 @@
 | 768513 | 5458208 | `54605000b7be85a92d1dea73e027233f44d16c897ab687c3a17927e2d2a685b3` |
 | 765779 | 5445856 | `17fdacd3f5f6601f8a3ba95e0b0324db8d0164fdc8da01f12dc7da7a950eaf67` |
 
-第三方的授权声明仅适用于各自组件。本地交付没有替项目所有者选择营火自身的对外发布许可证。
+第三方授权声明仅适用于各自组件。营火自身的代码使用 [MIT 许可证](LICENSE)。
 
 ## 公开下载线路
 

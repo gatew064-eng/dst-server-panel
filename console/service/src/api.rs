@@ -123,6 +123,7 @@ fn summary(s: &Server, user: MemberKey, focus: Option<u32>) -> Http {
         .map(|r| r.id)
         .collect();
     let availability = p.available();
+    let (package, campfire) = p.package_pair();
     let summary = Summary {
         lab: cfg!(windows),
         ready: availability.is_ok(),
@@ -165,7 +166,8 @@ fn summary(s: &Server, user: MemberKey, focus: Option<u32>) -> Http {
         account: user.name,
         role: user.role,
         has_session,
-        package: p.package(),
+        package,
+        campfire,
     };
     data(Ok(summary))
 }
@@ -232,6 +234,12 @@ async fn sockets(State(s): State<App>, Path(id): Path<u32>, h: HeaderMap) -> Htt
     data(Ok(checks))
 }
 async fn repair(State(s): State<App>, h: HeaderMap) -> Http {
+    repair_vm(s, h, false).await
+}
+async fn repair_campfire(State(s): State<App>, h: HeaderMap) -> Http {
+    repair_vm(s, h, true).await
+}
+async fn repair_vm(s: App, h: HeaderMap, campfire: bool) -> Http {
     owner(&s, &h)?;
     write(s, move |s| {
         if s.dir.jobs.busy() {
@@ -240,8 +248,12 @@ async fn repair(State(s): State<App>, h: HeaderMap) -> Http {
         if !s.runtime.active().is_empty() {
             return Err("先停止所有房间，再修复引擎".into());
         }
-        s.dir.restore_bundled()?;
-        Ok(s.dir.package())
+        if campfire {
+            s.dir.install_campfire()?;
+        } else {
+            s.dir.restore_bundled()?;
+        }
+        Ok(s.dir.package_image(campfire))
     })
     .await
 }
@@ -514,6 +526,7 @@ pub fn router() -> Router<App> {
         .route("/api/maintenance", get(maintenance))
         .route("/api/maintenance/{id}", post(maintain))
         .route("/api/engine/repair", post(repair))
+        .route("/api/engine/repair-campfire", post(repair_campfire))
         .route("/api/status/{id}", get(status))
         .route("/api/sockets/{id}", get(sockets))
         .route("/api/save", post(save))

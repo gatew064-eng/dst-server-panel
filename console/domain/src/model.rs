@@ -66,6 +66,10 @@ pub struct Room {
     // Legacy profiles missing this field stay on the official engine.
     #[serde(default)]
     pub engine: GameEngine,
+    // Keep the v2.1 engine enum readable on rollback. Never opt a room
+    // in by installing a panel update or changing the upstream selection.
+    #[serde(default)]
+    pub campfire_vm: bool,
     // Missing in pre-2.0 rooms. A panel upgrade must not change game policy.
     #[serde(flatten, with = "stored_tuning")]
     pub tuning: Tuning,
@@ -83,6 +87,7 @@ pub struct Room {
     pub auto_mods: bool,
 }
 pub const SJ_VERSION: &str = "1.2.12";
+pub const CAMPFIRE_VM_VERSION: &str = "2.2.0";
 // A v2.0 rollback must still be able to read a room saved with both
 // switches on. Retain the recognized compact profile and add one flag.
 mod stored_tuning {
@@ -225,6 +230,16 @@ pub fn built_in(id: &str) -> bool {
     BUNDLED.iter().any(|x| x.0 == id)
 }
 impl Room {
+    pub fn uses_campfire(&self) -> bool {
+        self.engine == GameEngine::StarveJit && self.campfire_vm
+    }
+    pub fn engine_label(&self) -> &'static str {
+        if self.uses_campfire() {
+            "StarveJIT · 营火版"
+        } else {
+            self.engine.label()
+        }
+    }
     pub fn new(id: u32) -> Self {
         let slot = (id.saturating_sub(1) % 1000) as u16;
         let offset = slot * 4;
@@ -279,6 +294,7 @@ impl Room {
             token: String::new(),
             shard_key: String::new(),
             engine: GameEngine::StarveJit,
+            campfire_vm: false,
             tuning: Tuning::Standard,
             split_threads: false,
             auto_threads: false,
@@ -384,6 +400,7 @@ pub struct Shard {
     pub lua_mib: Option<f64>,
     pub memory_at: u64,
     pub engine: LoadState,
+    pub campfire_loaded: bool,
     pub detected_build: String,
     pub engine_note: String,
     pub native_opts: bool,
@@ -495,12 +512,22 @@ pub struct Summary {
     pub supported_mods: Vec<String>,
     pub availability: String,
     pub package: Package,
+    pub campfire: Package,
     pub maintenance: Maintenance,
     pub account: String,
     pub role: String,
     pub has_session: Vec<u32>,
     pub archived: Vec<Room>,
     pub suggested_id: u32,
+}
+impl Summary {
+    pub fn package_for(&self, room: &Room) -> &Package {
+        if room.uses_campfire() {
+            &self.campfire
+        } else {
+            &self.package
+        }
+    }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]

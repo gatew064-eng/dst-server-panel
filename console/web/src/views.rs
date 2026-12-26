@@ -325,7 +325,7 @@ fn page_title(s: &Page) -> Markup {
                             (button("stop","","stop",if status.phase=="stopping"{"正在停服"}else{"停止房间"},"danger",s.busy||status.phase=="stopping"))
                         }@else{
                             (button("go","settings","tune","房间设置","",false))
-                            (button("start","","play","启动房间","primary",s.busy||s.summary.maintenance.busy||!s.summary.ready||s.summary.package.blocked(r.engine)))
+                            (button("start","","play","启动房间","primary",s.busy||s.summary.maintenance.busy||!s.summary.ready||s.summary.package_for(r).blocked(r.engine)))
                         }
                     },
                     "updates"=>{ (button("go","overview","home","运行概览","",s.busy||s.room.id==0)) },
@@ -482,15 +482,23 @@ fn component_summary(s: &Page) -> String {
             .status
             .shards
             .iter()
-            .filter(|w| w.pid != 0 && w.engine == LoadState::Enabled)
+            .filter(|w| {
+                w.pid != 0
+                    && w.engine == LoadState::Enabled
+                    && (!s.room.uses_campfire() || w.campfire_loaded)
+            })
             .count();
         let total = if s.room.caves { 2 } else { 1 };
         if yes == 0 && s.status.compatibility.is_empty() {
             return "等待分片确认".into();
         }
-        return format!("{yes} / {total} 个分片已确认 JIT 开启");
+        return if s.room.uses_campfire() {
+            format!("{yes} / {total} 个分片已确认营火版 JIT")
+        } else {
+            format!("{yes} / {total} 个分片已确认 JIT 开启")
+        };
     }
-    let p = &s.summary.package;
+    let p = s.summary.package_for(&s.room);
     if p.blocked(s.room.engine) {
         return "引擎需要检查".into();
     }
@@ -508,6 +516,13 @@ fn engine_detail(s: &Page, i: usize) -> (&'static str, &'static str) {
         return ("", "等待启动");
     }
     if let Some(sh) = s.status.shards.get(i).filter(|sh| sh.pid != 0) {
+        if s.room.uses_campfire() && sh.engine == LoadState::Enabled {
+            return if sh.campfire_loaded {
+                ("on", "营火版 JIT 已开启")
+            } else {
+                ("", "等待营火版确认")
+            };
+        }
         let style = match sh.engine {
             LoadState::Enabled => "on",
             LoadState::Unconfirmed | LoadState::Disabled | LoadState::Rejected => "bad",
@@ -625,14 +640,14 @@ fn overview(s: &Page) -> Markup {
         @if matches!(st.phase.as_str(),"failed"|"partial"|"starting"|"stopping")||st.message.contains("快照")||st.message.contains("玩家"){
             (hint(&st.message,st.phase=="failed"))
         }
-        @if !live && s.summary.package.blocked(r.engine) && s.summary.ready {
-            (hint(&s.summary.package.issue,true))
+        @if !live && s.summary.package_for(r).blocked(r.engine) && s.summary.ready {
+            (hint(&s.summary.package_for(r).issue,true))
         }
         section.metrics id="live-metrics"{(metrics(s))}
         (network::card(s))
         button.engine-ribbon type="button" data-act="go" data-id="engine"{
             span.engine-symbol{(icon("cpu"))}
-            strong{(r.engine.label()) @if r.engine==GameEngine::StarveJit{small{"v"(&s.summary.package.version)}}}
+            strong{(r.engine_label()) @if r.engine==GameEngine::StarveJit{small{"v"(&s.summary.package_for(r).version)}}}
             span.ribbon-detail{(component_summary(s)) @if r.engine==GameEngine::StarveJit&&!s.summary.lab {" · "(if live{st.tuning.label()}else{r.tuning.label()})}}
             span.ribbon-action{(if s.locked(){"引擎详情"}else{"切换引擎"})(icon("right"))}
         }
@@ -658,7 +673,7 @@ fn overview(s: &Page) -> Markup {
                         @if !off {
                             @let (tone,status)=engine_detail(s,i);
                             div class=(format!("shard-engine {tone}")){
-                                span{(icon("cpu")) (if !live {r.engine.label()} else {status})}
+                                span{(icon("cpu")) (if !live {r.engine_label()} else {status})}
                                 @if let Some(p)=a.filter(|p|p.pid!=0) { small{"PID "(p.pid)} }
                                 @else {small{"待启动"}}
                             }
@@ -682,7 +697,7 @@ fn overview(s: &Page) -> Markup {
                 div.row.between{h2{"房间概况"} (button("go","settings","edit","编辑设置","quiet small",false))}
                 dl.facts{
                     dt{"运行环境"} dd{(&s.summary.location)}
-                    dt{"服务端引擎"} dd{(r.engine.label())}
+                    dt{"服务端引擎"} dd{(r.engine_label())}
                     @if live && !st.placement.is_empty(){dt{"主线程调度"} dd{(&st.placement)}}
                     @if let Some(save)=st.last_save{dt{"最近存档"} dd{(clock(save))}}
                     dt{"最近备份"} dd{(if let Some(b)=last{clock(b.at)}else if s.owner(){"暂无备份".into()}else{"仅管理员可见".into()})}

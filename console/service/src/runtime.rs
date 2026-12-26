@@ -195,7 +195,7 @@ fn native(
     }
     let p = Paths {
         skip_mod_update: prep?,
-        sj_dir: layout.sj_dir(),
+        sj_dir: layout.room_engine_dir(r),
         game: layout.game.clone(),
         root: layout.root.clone(),
         guest: false,

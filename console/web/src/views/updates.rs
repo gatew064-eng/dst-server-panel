@@ -183,7 +183,7 @@ pub(super) fn center(s: &Page) -> Markup {
                     }
                 }
             ))
-            (item("cpu","StarveJIT",
+            (item("cpu","StarveJIT 上游版",
                 &format!("当前 v{} · 内置 v{}",p.version,SJ_VERSION),
                 if !p.installed{pill("待修复","warn")}else if !p.issue.is_empty()&&ready{pill("不匹配","warn")}else if lab||!ready{pill("运行库已校验","ok")}else{pill("兼容","ok")},
                 html!{
@@ -191,6 +191,7 @@ pub(super) fn center(s: &Page) -> Markup {
                     (button("maintain","check","refresh","检查新版","small",frozen))
                 },
                 html!{
+                    @if !lab {p.tuning-note{"这里仅管理上游版。营火版随面板发布，在房间的引擎设置中单独选择和修复。"}}
                     div.up-fine{span{"已支持的构建"}
                         a.shop-link href=(format!("https://github.com/f1sherb0y/StarveJIT/releases/tag/v{}",p.version)) target="_blank" rel="noopener noreferrer"{"官方发布页"(icon("out"))}
                         div.up-builds{

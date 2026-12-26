@@ -326,6 +326,11 @@ fieldset{border:0;padding:0;min-inline-size:0}
 .shard-engine.on,.sj-state.on{color:var(--primary)}
 .shard-engine.bad,.sj-state.bad{color:var(--red)}
 .sj-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.sj-choices.with-campfire{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.with-campfire .sj-choice{min-width:0;padding:16px 13px;gap:9px}
+.with-campfire .sj-title small{display:block;color:var(--muted);font-weight:500}
+@media(max-width:1240px){.with-campfire .engine-symbol{display:none}}
+@media(max-width:990px){.sj-choices.with-campfire{grid-template-columns:1fr}.with-campfire .sj-title small{display:inline}}
 .sj-choice{padding:18px 16px;text-align:left;border:1px solid var(--line);border-radius:12px;gap:12px;align-items:flex-start}
 .sj-choice:disabled{opacity:1;cursor:default}
 .sj-choice.chosen{border-color:#459376;background:#eff8f3;box-shadow:inset 0 0 0 1px #459376}

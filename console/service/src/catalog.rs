@@ -10,6 +10,11 @@ use std::{
 };
 
 pub const GAME: &str = "bin64/dontstarve_dedicated_server_nullrenderer_x64";
+pub const CAMPFIRE_DIR: &str = "campfire-2.2.0";
+pub const CAMPFIRE_LIB: (u64, &str) = (
+    1637112,
+    "16c9874dffc1c26773800fd55f187b313d6848d9f02ad2ca02bc3e769db5f05e",
+);
 pub const LIBS: [(u64, &str); 2] = [
     (
         2130240,
@@ -98,6 +103,13 @@ pub fn ver(s: &str) -> Option<[u32; 3]> {
 // a file dropped next to a stock install nor a missing pointer can add builds.
 pub fn manifest(dir: &Path) -> Result<Manifest, String> {
     let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    if name == CAMPFIRE_DIR {
+        // Same supported game binaries and unmodified upstream loader.
+        // Upstream release selection never extends this compatibility list.
+        let mut base = built_in();
+        base.libs[1] = (CAMPFIRE_LIB.0, CAMPFIRE_LIB.1.into());
+        return Ok(base);
+    }
     if name == "engine" || name == format!("starvejit-{SJ_VERSION}") {
         return Ok(built_in());
     }
@@ -157,12 +169,27 @@ pub fn identify(root: &Path, dir: &Path) -> Result<String, String> {
 }
 #[cfg(unix)]
 pub fn compatible(root: &Path, manifest: &Manifest) -> Result<String, String> {
+    compatible_snapshot(root, manifest, &mut None)
+}
+#[cfg(unix)]
+pub(super) fn compatible_snapshot(
+    root: &Path,
+    manifest: &Manifest,
+    snapshot: &mut Option<(u64, String)>,
+) -> Result<String, String> {
     let p = root.join(GAME);
     let meta = fs::metadata(&p).map_err(|_| "请先安装官方 Linux x64 专服")?;
     let size = meta.len();
     if meta.is_file() && manifest.games.iter().any(|s| s.1 == size) {
-        let sha = digest(&p, size).map_err(|e| format!("读取专服失败 · {e}"))?;
-        if let Some(row) = manifest.games.iter().find(|s| s.1 == size && s.2 == sha) {
+        if snapshot.as_ref().is_none_or(|(n, _)| *n != size) {
+            let sha = digest(&p, size).map_err(|e| format!("读取专服失败 · {e}"))?;
+            *snapshot = Some((size, sha));
+        }
+        if let Some(row) = manifest
+            .games
+            .iter()
+            .find(|s| s.1 == size && snapshot.as_ref().is_some_and(|(_, sha)| &s.2 == sha))
+        {
             return Ok(row.0.clone());
         }
     }

@@ -56,7 +56,8 @@ install -m 755 target/x86_64-unknown-linux-musl/release/dst-console ../bin/dst-c
 
 运行时的 HTTPS 请求调用系统 curl。SteamCMD 还需要 Ubuntu 的 32 位运行库。应用不调用系统包管理器。运行 `./start.sh --prepare` 或运行云端安装脚本时，终端会按需调用 sudo 安装依赖。
 
-- 固定运行库位于 `../engines/StarveJIT-1.2.12`，构建时用 `include_bytes!` 嵌入。源码包中保留两个未修改的上游二进制，StarveJIT 自身的源代码见第三方来源。
+- 上游版位于 `../engines/StarveJIT-1.2.12`，原始加载器和原始虚拟机保持不变。营火版位于 [Campfire-2.2.0](../engines/Campfire-2.2.0/README.md)，共用加载器的原始字节。三份二进制均用 `include_bytes!` 嵌入。
+- 营火版在独立路径校验和启动。`engine=starvejit` 配合 `campfire_vm=true` 才能启用。缺失此标志的旧房间继续使用原来的引擎。营火版额外核对两份运行库在分片的 `/proc/PID/maps` 中的可执行映射、文件路径和 inode。校验失败时不计入版本对比。
 - 更换内嵌版本时先核对上游发布文件、两个库的实际摘要与对应平台的构建清单。同步调整 `catalog.rs`、`install.rs`、`model.rs` 和来源说明，再重编面板与服务。检查上游的回执格式是否仍然成立。不要放宽到仅检查 `version.txt`。
 - 重新验证时只需使用独立数据目录，确认两个分片都就绪、手动存档有新快照、停止后切回官方原版能正常启动。勿将 `owner.key`、令牌、日志、私有 ZIP、存档或游戏二进制纳入源码发布。
 

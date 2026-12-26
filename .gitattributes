@@ -3,3 +3,5 @@
 *.so binary
 *.png binary
 *.gz binary
+# A unified diff prefixes blank and tabbed context lines with a space.
+*.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab

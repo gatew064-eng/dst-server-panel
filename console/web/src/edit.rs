@@ -984,7 +984,10 @@ pub fn click(act: &str, id: &str) {
         }
         "set-engine" => {
             state(|s| {
-                if s.locked() {
+                if s.locked()
+                    || !matches!(id, "stock" | "starvejit" | "campfire")
+                    || (s.summary.lab && id == "campfire")
+                {
                     return;
                 }
                 let next = if id == "stock" {
@@ -992,8 +995,10 @@ pub fn click(act: &str, id: &str) {
                 } else {
                     GameEngine::StarveJit
                 };
-                if s.room.engine != next {
+                let enhanced = id == "campfire";
+                if s.room.engine != next || s.room.campfire_vm != enhanced {
                     s.room.engine = next;
+                    s.room.campfire_vm = enhanced;
                     s.dirty = s.creating || !s.summary.rooms.iter().any(|old| old == &s.room);
                 }
             });
@@ -1050,6 +1055,18 @@ pub fn click(act: &str, id: &str) {
             } else {
                 maintain(id)
             }
+        }
+        "repair-campfire"
+            if state(|s| {
+                s.owner() && !s.dirty && !s.summary.lab && s.summary.active.is_empty()
+            }) =>
+        {
+            task(async move {
+                let package: Package =
+                    send("engine/repair-campfire", &Action::named("repair")).await?;
+                state(|s| s.summary.campfire = package);
+                Ok("已校验并恢复营火版运行库，上游版保持不变".into())
+            })
         }
         "repair" if state(|s| s.owner() && !s.dirty) => {
             if state(|s| s.summary.package.version != SJ_VERSION) {

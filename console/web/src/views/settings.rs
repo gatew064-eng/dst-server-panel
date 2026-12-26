@@ -60,7 +60,7 @@ pub(super) fn form(s: &Page) -> Markup {
                 div.row{
                     button.btn.quiet type="button" id="undo" data-act="undo" disabled[!s.dirty||s.busy]{(if s.creating{"取消创建"}else{"放弃修改"})}
                     button.btn.primary type="button" id="save" data-act="store" disabled[!s.dirty||s.busy]{(icon("save"))(if s.creating{"创建房间"}else{"保存配置"})}
-                    @if s.summary.ready && !s.summary.maintenance.busy && !s.summary.package.blocked(s.room.engine) {
+                    @if s.summary.ready && !s.summary.maintenance.busy && !s.summary.package_for(&s.room).blocked(s.room.engine) {
                         button.btn type="button" id="save-start" data-act="store-start" disabled[!s.dirty||s.busy]{(icon("play"))"保存并启动"}
                     }
                 }
@@ -69,8 +69,16 @@ pub(super) fn form(s: &Page) -> Markup {
     }
 }
 fn engine(s: &Page) -> Markup {
-    let p = &s.summary.package;
+    let p = s.summary.package_for(&s.room);
     let current = s.room.engine;
+    let campfire = s.room.uses_campfire();
+    let chosen = if campfire {
+        "campfire"
+    } else if current == GameEngine::Stock {
+        "stock"
+    } else {
+        "starvejit"
+    };
     let locked = s.locked() || s.busy;
     let build = if s.status.active && !s.status.version.is_empty() {
         &s.status.version
@@ -84,21 +92,27 @@ fn engine(s: &Page) -> Markup {
         article.panel.form-panel.sj-card{
             div.block{
                 (title("运行方式","同一房间的地面和洞穴使用同一种引擎。保存后下次启动生效，保留地图、模组和玩家存档。"))
-                div.sj-choices{
-                    @for (choice,id,ico,note) in [
-                        (GameEngine::StarveJit,"starvejit","cpu","使用 StarveJIT 的 Lua 编译和原生引擎优化。"),
-                        (GameEngine::Stock,"stock","shield","直接启动官方专服，适合游戏更新后或排查模组兼容问题。")
+                div class=(if s.summary.lab{"sj-choices"}else{"sj-choices with-campfire"}){
+                    @for (id,name,ico,ver,note) in [
+                        ("starvejit","StarveJIT 上游版","cpu",s.summary.package.version.as_str(),"使用上游发布的原版运行库，可在更新中心独立升级或回退。"),
+                        ("campfire","StarveJIT · 营火版","ram",CAMPFIRE_VM_VERSION,"为低配双世界主机重新编译，改进字段查询、垃圾回收和内存分配。需手动选择。"),
+                        ("stock","官方原版","shield","","直接启动官方专服，适合游戏更新后或排查模组兼容问题。")
                     ]{
-                        button type="button" class=(if current==choice{"sj-choice chosen"}else{"sj-choice"})
-                            data-act="set-engine" data-id=(id) aria-pressed=(current==choice) disabled[locked]{
+                      @if id!="campfire" || !s.summary.lab {
+                        button type="button" class=(if chosen==id{"sj-choice chosen"}else{"sj-choice"})
+                            data-act="set-engine" data-id=(id) aria-pressed=(chosen==id) disabled[locked]{
                             span.engine-symbol{(icon(ico))}
                             span.sj-title{
-                                strong{(choice.label()) @if choice==GameEngine::StarveJit{small{" v"(&p.version)}}}
+                                strong{(name) @if !ver.is_empty(){small{" v"(ver)}}}
                                 span{(note)}
                             }
-                            span.sj-check{@if current==choice{(icon("check"))}}
+                            span.sj-check{@if chosen==id{(icon("check"))}}
                         }
+                      }
                     }
+                }
+                @if campfire {
+                    p.tuning-note{"基于上游 v"(SJ_VERSION)"，使用独立运行库。建议先备份，在同一存档、模组和人数分布下对比。遇到兼容问题可停服切回上游版。"}
                 }
             }
             @if current==GameEngine::StarveJit && !s.summary.lab {
@@ -117,7 +131,9 @@ fn engine(s: &Page) -> Markup {
                             }
                         }
                     }
-                    p.tuning-note{strong{(mode.label())}" · "(mode.description())" 预留量和上限不等于节省量。预热可能变慢，可在首页查看实际变化。"}
+                    p.tuning-note{strong{(mode.label())}" · "(mode.description())
+                        @if campfire {" 营火版按近期分配量逐步预热，预留值为目标上限。"}
+                        " 预留量和上限不等于节省量。预热可能变慢，可在首页查看实际变化。"}
                     @if s.room.caves {
                         h3.tune-heading{"主线程分配"}
                         @let active=if s.room.auto_threads{"auto"}else if s.room.split_threads{"fixed"}else{"system"};
@@ -153,7 +169,7 @@ fn engine(s: &Page) -> Markup {
                                     }
                                 }
                             }
-                            @if let Some(a)=shard {small{"PID "(a.pid)}} @else {small{(current.label())}}
+                            @if let Some(a)=shard {small{"PID "(a.pid)}} @else {small{(s.room.engine_label())}}
                         }
                     }
                 }
@@ -163,10 +179,10 @@ fn engine(s: &Page) -> Markup {
             }
             div.block{
                 div.row.between.sj-install{
-                    (title("引擎版本","检查正式版和专服兼容性，或从内置副本恢复运行库。"))
+                    (title(if campfire{"营火版运行库"}else{"上游版运行库"},if campfire{"随面板更新，修复时保留上游版本选择。"}else{"检查正式版和专服兼容性，或从内置副本恢复运行库。"}))
                     @if s.owner(){div.row{
                         (button("go","updates","download","更新中心","small",s.dirty))
-                        (button("repair","","refresh",if p.version==SJ_VERSION{"修复引擎"}else{"恢复内置版"},"small",locked||s.dirty||!s.summary.active.is_empty()||s.summary.maintenance.busy))
+                        (button(if campfire{"repair-campfire"}else{"repair"},"","refresh",if campfire{"修复营火版"}else if p.version==SJ_VERSION{"修复引擎"}else{"恢复内置版"},"small",locked||s.dirty||!s.summary.active.is_empty()||s.summary.maintenance.busy))
                     }}
                 }
                 dl.facts{
@@ -237,7 +253,7 @@ fn room(s: &Page) -> Markup {
                 _=>{
                     div.block{
                         (title("游戏引擎","进入 StarveJIT 引擎页，可查看分片加载情况或切换到官方原版。"))
-                        div.row.between{strong{(r.engine.label())}(button("go","engine","cpu","选择引擎","small",false))}
+                        div.row.between{strong{(r.engine_label())}(button("go","engine","cpu","选择引擎","small",false))}
                     }
                     @if s.summary.lab{
                         div.block{

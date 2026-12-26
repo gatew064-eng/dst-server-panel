@@ -133,6 +133,13 @@ impl Layout {
                 eprintln!("引擎未安装 · {err}");
             }
         }
+        // Ubuntu upgrades can add this independent, inactive slot without
+        // rewriting any existing room or the upstream version pointer.
+        if cfg!(target_os = "linux") && !self.root.join(crate::catalog::CAMPFIRE_DIR).exists() {
+            if let Err(err) = self.install_campfire() {
+                eprintln!("营火版运行库未安装 · {err}");
+            }
+        }
         if self.next_id()? == 1 {
             let r = if cfg!(windows) && self.available().is_ok() {
                 Room::demo()
@@ -179,7 +186,7 @@ impl Layout {
         self.available()?;
         validate_room(r)?;
         if r.engine == GameEngine::StarveJit {
-            let package = self.package();
+            let package = self.package_image(r.uses_campfire());
             if package.blocked(r.engine) {
                 return Err(package.issue.into());
             }

@@ -160,6 +160,38 @@ fn observe(s: &mut Shard, line: &str, build: &str) {
         s.engine_note = "引擎加载失败，请检查安装或停服切回原版".into();
     }
 }
+// Both variants use the upstream loader. Its JIT=ON message does not say
+// which VM actually satisfied the dependency. Check the executable mappings
+// once per launch, against the exact files this supervisor just verified.
+fn mapped_campfire(pid: u32, dir: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    if dir.file_name().and_then(|p| p.to_str()) != Some(catalog::CAMPFIRE_DIR) {
+        return false;
+    }
+    let Ok(maps) = fs::read_to_string(format!("/proc/{pid}/maps")) else {
+        return false;
+    };
+    SJ_LIBS.iter().all(|file| {
+        let Ok(path) = fs::canonicalize(dir.join(file)) else {
+            return false;
+        };
+        let Ok(meta) = fs::metadata(&path) else {
+            return false;
+        };
+        let Some(name) = path.to_str() else {
+            return false;
+        };
+        maps.lines()
+            .filter(|line| line.ends_with(name))
+            .any(|line| {
+                let mut cols = line.split_ascii_whitespace();
+                cols.nth(1)
+                    .is_some_and(|v| v.as_bytes().get(2) == Some(&b'x'))
+                    && cols.nth(2).and_then(|v| v.parse::<u64>().ok()) == Some(meta.ino())
+                    && cols.next() == Some(name)
+            })
+    })
+}
 struct Process {
     child: Child,
     out: File,
@@ -674,6 +706,19 @@ impl<'a> Engine<'a> {
             let shard = &mut self.state.shards[i];
             if let Err(e) = proc.inspect(shard, self.room, i, &self.state.version, &mut scanned) {
                 self.manual = e.to_string()
+            }
+            if self.room.uses_campfire()
+                && shard.engine == LoadState::Enabled
+                && !shard.campfire_loaded
+            {
+                if mapped_campfire(shard.pid, &self.paths.sj_dir) {
+                    shard.campfire_loaded = true;
+                    shard.engine_note.push_str(" · 已核对营火版加载器和虚拟机");
+                } else {
+                    shard.engine = LoadState::Unconfirmed;
+                    shard.engine_note =
+                        "收到 JIT 回执，未确认营火版运行库，暂不纳入版本对比".into();
+                }
             }
             if proc.udp_failed && !proc.closing {
                 self.fault = format!(
