@@ -914,9 +914,12 @@ fn poll() {
 // Replacing the form can dispatch a nested change event for the field
 // losing focus. Callbacks hold no mutable captures and can be re-entered.
 fn listener(name: &str, handler: impl Fn(Event) + 'static) -> Web<()> {
+    listen(name, false, handler)
+}
+fn listen(name: &str, capture: bool, handler: impl Fn(Event) + 'static) -> Web<()> {
     let cb = Closure::wrap(Box::new(handler) as Box<dyn Fn(Event)>);
     doc()
-        .add_event_listener_with_callback(name, cb.as_ref().unchecked_ref())
+        .add_event_listener_with_callback_and_bool(name, cb.as_ref().unchecked_ref(), capture)
         .map_err(js_err)?;
     cb.forget();
     Ok(())
@@ -936,6 +939,7 @@ pub fn start() -> Result<(), JsValue> {
     } else {
         local("camp-key")
     };
+    listen("error", true, views::workshop::image_error)?;
     listener("click", |e| {
         let Some(t) = e.target().and_then(|v| v.dyn_into::<Element>().ok()) else {
             return;

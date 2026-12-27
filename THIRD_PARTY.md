@@ -9,6 +9,10 @@
 
 ## 模组解析和远程连接
 
+- 2.5.1 的模组管理截图来自营火面板，房间和操作状态为演示数据。缩略图取自 Steam 创意工坊各条目，权利归原作者或相应权利人所有。运行时由浏览器向 Steam 请求，安装包没有单独内置模组封面库。
+  - [Cherry Forest](https://steamcommunity.com/sharedfiles/filedetails/?id=1289779251) · [Epic Healthbar](https://steamcommunity.com/sharedfiles/filedetails/?id=1185229307) · [Global Positions](https://steamcommunity.com/sharedfiles/filedetails/?id=378160973)
+  - [Smart Minisign](https://steamcommunity.com/sharedfiles/filedetails/?id=1595631294) · [Extra Equip Slots](https://steamcommunity.com/sharedfiles/filedetails/?id=375850593) · [Wormhole Marks](https://steamcommunity.com/sharedfiles/filedetails/?id=362175979)
+  - [Show Me](https://steamcommunity.com/sharedfiles/filedetails/?id=666155465) · [Craft Pot](https://steamcommunity.com/sharedfiles/filedetails/?id=727774324) · [No Thermal Stone Durability](https://steamcommunity.com/sharedfiles/filedetails/?id=466732225)
 - 界面交互参考 DMP 前端的[世界配置](https://github.com/miracleEverywhere/dst-management-platform-web/blob/cdeb8d56dff6a661756562110552776fba34be8f/src/views/game/components/base/levelDataSetting.vue)和[模组清单](https://github.com/miracleEverywhere/dst-management-platform-web/blob/cdeb8d56dff6a661756562110552776fba34be8f/src/views/game/components/mod/modTable.vue)。营火的分类、图标调档与批量操作由 Rust 实现。内置彩色 SVG 图标为本项目绘制，不包含 DMP 或游戏的图标素材。
 - 管理功能参考 DMP 的[工坊搜索](https://github.com/miracleEverywhere/dst-management-platform-api/blob/master/service/mod/steam.go)、[配置管理](https://github.com/miracleEverywhere/dst-management-platform-api/blob/master/service/mod/config.go)和[受限 Lua 环境](https://github.com/miracleEverywhere/dst-management-platform-api/blob/master/utils/safeLua.go)。营火未打包 DMP 服务、密钥或数据库。独立实现的关键词搜索读取 [Steam 公开工坊](https://steamcommunity.com/workshop/browse/?appid=322330) 返回的结构化数据。
 - [mlua](https://github.com/mlua-rs/mlua) 及其原生绑定使用 MIT 许可。通过 lua-src 构建的 [Lua 5.1](https://www.lua.org/manual/5.1/) 用于选项解析子进程。[Lua 5.1 许可文件](licenses/Lua-5.1.txt)。与游戏使用的 StarveJIT 分别运行。

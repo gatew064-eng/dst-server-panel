@@ -31,10 +31,10 @@
 | --- | --- |
 | 分开配置两个世界 | 点击森林或洞穴横幅，按中文名或配置键搜索。两边共收录 **181 个不同配置键**。标有「仅新地图」的选项只在生成地图时使用。 |
 | 核对自己改过什么 | 点「已设置」，集中查看当前世界的显式设置。保存前用「文件预览」检查导出结果。 |
-| 管理一长串模组 | 在「我的模组」按状态筛选，切换卡片或列表，批量启停当前页选中的模组。点「配置 → 仅看已设置」检查自定义参数。 |
+| 管理一长串模组 | 通过[工坊原始封面](docs/mods-25.webp)辨认模组，在「我的模组」按状态筛选，切换卡片或列表，批量启停当前页选中的模组。点「配置 → 仅看已设置」检查自定义参数。 |
 | 在手机上调服 | 滚动时可以直接切换分类，底部保留保存入口。[看世界设置](docs/mobile-world-25.webp) · [看模组清单](docs/mobile-mods-25.webp) · [看参数筛选](docs/mobile-options-25.webp) |
 
-**从 2.4 升级**　保留原来的房间设置和引擎选择，无需重装游戏。面板 v2.5.0 沿用营火版引擎 v2.3.0 和上游 StarveJIT v1.2.12。本次更新集中在配置体验，低频双核 4 GiB 主机的四人双世界长档表现仍需实服验证。
+**从 2.4 或 2.5.0 升级**　保留原来的房间设置和引擎选择，无需重装游戏。面板 v2.5.1 沿用营火版引擎 v2.3.0 和上游 StarveJIT v1.2.12。本次更新集中在配置体验，低频双核 4 GiB 主机的四人双世界长档表现仍需实服验证。
 
 [更新指南](docs/UPDATES.md)　·　[使用手册](docs/OPERATIONS.md)　·　[引擎实测](docs/ENGINE.md)　·　[验证记录](docs/VALIDATION.md)
 
@@ -48,10 +48,10 @@
 curl -fsSL https://github.com/gatew064-eng/dst-server-panel/releases/latest/download/install.sh | bash
 ```
 
-**镜像加速**　访问 GitHub 困难时，改用这条命令安装 v2.5.0。
+**镜像加速**　访问 GitHub 困难时，改用这条命令安装 v2.5.1。
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.5.0/install.sh | bash -s -- --mirror https://gh-proxy.com
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.5.1/install.sh | bash -s -- --mirror https://gh-proxy.com
 ```
 
 两条命令任选其一。加速版通过 jsDelivr 获取脚本，优先从 gh-proxy.com 下载运行包。安装器会核对文件大小和 SHA-256。只使用你信任的脚本来源。
@@ -91,6 +91,7 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.5.0/inst
 
 | 环境 | 当前验证范围 |
 | --- | --- |
+| 面板 2.5.1 | 核对 9 个真实工坊条目的缩略图、无图和网络加载失败时的文字显示。 |
 | 面板 2.5.0 | 离线构建 Ubuntu x86-64 程序，验证世界设置导出、模组批量启停和只读权限。手机截图来自浏览器模拟。 |
 | 面板 2.4.0 | 离线构建并检查 Ubuntu x86-64 程序，浏览器使用模拟数据验证桌面与手机界面、只读权限和草稿保护。 |
 | 营火 2.3.0 | 本地 Ubuntu 24.04，2 核 4 GiB。官方专服 768999 离线双世界、六个模组，分别检查实际加载库、JIT 回执、读档与保存。详见[测量记录](docs/ENGINE.md)。 |
@@ -102,7 +103,7 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.5.0/inst
 
 ## 面板预览
 
-以下为 v2.5.0 的浏览器截图，使用模拟房间、模组及参数。点击图片可以放大。可用的模组选项取决于工坊条目和服务器解析结果。
+以下截图来自 2.5 系列。房间、启停状态和参数为演示数据，2.5.1 的模组卡片展示[创意工坊原始封面](THIRD_PARTY.md)。点击图片可以放大。可用的模组选项取决于工坊条目和服务器解析结果。
 
 ### 随身管理
 
@@ -113,6 +114,8 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.5.0/inst
 </p>
 
 ### 模组管理
+
+**v2.5.1 只显示模组自己的 Steam 封面。** 卡片、列表和[创意工坊搜索结果](docs/workshop-25.webp)均按工坊 ID 匹配。没有封面或加载失败时，直接显示名称和可点击的工坊编号。已保存的模组可在「我的模组」点击「获取工坊封面」或「刷新资料」更新公开资料。
 
 通过地面、洞穴和客户端标签确认模组用在哪一端。按名称或文件大小排序只影响清单显示。工坊文件大小不能用来估算游戏运行时的内存。
 
@@ -146,10 +149,10 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.5.0/inst
 
 **v1.4.0 及以上托管版**　保存世界、停止所有房间并备份，等维护任务结束后，在「更新中心 → 营火管理面板」点击「一键更新」。网页会自动重连。如果新版无法通过原密钥登录、房间读取和版本检查，服务会自动回退。成功后也可以在同一位置恢复上个面板版本。
 
-**需要新版终端工具或旧面板无法访问 GitHub**　网页更新仅替换程序。要一并安装 v2.5.0 的证书、诊断和服务管理工具，先保存世界、停止全部房间并备份，等待下载结束或取消任务，再在已托管的服务器上执行下面一条命令。
+**需要新版终端工具或旧面板无法访问 GitHub**　网页更新仅替换程序。要一并安装 v2.5.1 的证书、诊断和服务管理工具，先保存世界、停止全部房间并备份，等待下载结束或取消任务，再在已托管的服务器上执行下面一条命令。
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.5.0/install.sh | bash -s -- --mirror https://gh-proxy.com --upgrade
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.5.1/install.sh | bash -s -- --mirror https://gh-proxy.com --upgrade
 ```
 
 使用原地址和密钥登录。手动运行 `./start.sh` 的用户请先阅读[迁移说明](docs/CONNECT.md)。

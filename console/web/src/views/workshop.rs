@@ -59,54 +59,34 @@ fn parameter_count(s: &Page, m: &Mod) -> usize {
         m.config.len()
     }
 }
+// A thumbnail represents an exact Workshop entry. Without a usable Steam URL
+// let the adjacent name and linked Workshop ID take the full width.
 fn cover(id: &str, label: &str, preview: &str) -> Markup {
-    // The deterministic local illustration is decorative. Prefer the real
-    // workshop thumbnail where it is available and permitted by steam_preview.
-    let covers = [
-        "lantern",
-        "map",
-        "book",
-        "potion",
-        "hammer",
-        "crate",
-        "compass",
-        "spring",
-        "pack",
-        "scroll",
-        "gears",
-        "mushroom",
-        "pine",
-        "food",
-        "heart",
-        "crown",
-        "sail",
-        "calendar",
-        "portal",
-        "hare",
-        "spark",
-        "shield",
-        "pumpkin",
-        "ice",
-        "tumble",
-        "day",
-        "tent",
-        "hive",
-        "bee",
-        "butterfly",
-        "chest",
-    ];
-    let number = id.parse::<u64>().unwrap_or_default();
-    let index = ((number ^ (number >> 8) ^ (number >> 23)) % covers.len() as u64) as usize;
-    let url = format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}");
     html! {
-        a class=(format!("mod-cover tint-{}",index%6)) href=(url) target="_blank" rel="noopener noreferrer" title="在 Steam 创意工坊中查看" aria-label=(format!("打开 {label} 的工坊页面")){
-            (illustration(covers[index]))
-            @if steam_preview(preview){
-                img src=(format!("{preview}?imw=180&imh=180&ima=fit&impolicy=Letterbox")) alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer";
+        @if steam_preview(preview){
+            a.mod-cover href=(format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}")) target="_blank" rel="noopener noreferrer" title="在 Steam 创意工坊中查看" aria-label=(format!("打开 {label} 的工坊页面")){
+                img src=(format!("{preview}?imw=192&imh=192&ima=fit&impolicy=Letterbox")) alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer";
             }
         }
     }
 }
+
+// Resource errors do not bubble. Remove only the failed link, leaving the
+// independent text link (and the rest of the card) intact.
+pub(crate) fn image_error(event: Event) {
+    let Some(img) = event.target().and_then(|v| v.dyn_into::<Element>().ok()) else {
+        return;
+    };
+    if img.tag_name() == "IMG" {
+        if let Some(link) = img
+            .parent_element()
+            .filter(|p| p.class_name() == "mod-cover")
+        {
+            link.remove();
+        }
+    }
+}
+
 fn badges(m: &Mod, cave: bool, clients: bool) -> Markup {
     html! {
         div.mod-worlds{
@@ -140,7 +120,22 @@ fn tile(s: &Page, m: &Mod) -> Markup {
         "https://steamcommunity.com/sharedfiles/filedetails/?id={}",
         m.id
     );
-    let preview = info.map_or("", |v| v.preview.as_str());
+    let preview = info
+        .filter(|v| !v.missing && steam_preview(&v.preview))
+        .map(|v| v.preview.as_str())
+        .or_else(|| {
+            // A search can supply a cover before saved metadata is refreshed.
+            if info.is_some_and(|v| v.missing) {
+                return None;
+            }
+            s.shop_page
+                .as_ref()?
+                .hits
+                .iter()
+                .find(|hit| hit.id == m.id && !hit.info.missing)
+                .map(|hit| hit.info.preview.as_str())
+        })
+        .unwrap_or_default();
     let detail = info
         .filter(|v| !v.missing)
         .map(|v| {
@@ -234,23 +229,16 @@ fn matches_filter(s: &Page, m: &Mod, mode: usize) -> bool {
     }
 }
 fn filters(s: &Page) -> Markup {
-    let items = [
-        ("crate", "全部模组"),
-        ("lantern", "已启用"),
-        ("night", "已停用"),
-        ("hammer", "待处理"),
-        ("scroll", "有配置"),
-    ];
+    let items = ["全部模组", "已启用", "已停用", "待处理", "有配置"];
     html! {
         div.library-switches role="group" aria-label="筛选我的模组"{
-            @for (index, &(glyph,text)) in items.iter().enumerate(){
+            @for (index, &text) in items.iter().enumerate(){
                 @let count=s.room.mods.iter().filter(|m|matches_filter(s,m,index)).count();
                 button type="button" data-act="mod-filter" data-id=(index) aria-pressed=(s.mod_filter==index) title=(match index{
                     3=>"有更新、未下载、待核对或条目不可用",
                     4=>"当前世界中带有自定义参数的模组",
                     _=>text,
                 }){
-                    span.filter-art{(illustration(glyph))}
                     span.filter-count{span{(text)}strong{(count)}}
                 }
             }
@@ -396,7 +384,11 @@ fn collection(s: &Page) -> Markup {
     let n = r.mods.len();
     let shared = r.same_mods && r.caves;
     let busy = s.dirty || s.busy || s.creating || j.busy || !s.summary.active.is_empty();
-    let have_meta = r.mods.iter().all(|m| j.library.contains_key(&m.id));
+    let have_meta = r.mods.iter().all(|m| {
+        j.library
+            .get(&m.id)
+            .is_some_and(|v| v.missing || steam_preview(&v.preview))
+    });
     html! {
         div.mod-library{
             @if n>0{(filters(s))}
@@ -411,7 +403,7 @@ fn collection(s: &Page) -> Markup {
                 }
                 div.row{
                     @if s.owner()&&n>0{
-                        (button("maintain","details","refresh",if have_meta{"刷新资料"}else{"获取工坊资料"},"small",busy))
+                        (button("maintain","details","refresh",if have_meta{"刷新资料"}else{"获取工坊封面"},"small",busy))
                         @if !s.summary.lab{(button("maintain","mods","download","立即同步","small",busy||r.enabled_mods().next().is_none()||!s.summary.ready))}
                     }
                     @if s.owner(){
@@ -469,6 +461,18 @@ fn result(s: &Page, hit: &WorkshopHit) -> Markup {
     let id = &hit.id;
     let info = &hit.info;
     let lab = s.summary.lab;
+    let preview = if info.missing {
+        ""
+    } else if steam_preview(&info.preview) {
+        &info.preview
+    } else {
+        s.summary
+            .maintenance
+            .library
+            .get(id)
+            .filter(|item| !item.missing)
+            .map_or("", |item| item.preview.as_str())
+    };
     let m = s.room.mods.iter().find(|m| m.id == *id);
     let selected = m.is_some_and(|m| enabled(s, m));
     let job = &s.summary.maintenance;
@@ -517,7 +521,7 @@ fn result(s: &Page, hit: &WorkshopHit) -> Markup {
     html! {
         article.panel.shop-tile data-shop-id=(id){
             div.mod-info{
-                (cover(id,&info.title,&info.preview))
+                (cover(id,&info.title,preview))
                 div.mod-caption{
                     h3 title=(&info.title){(&info.title)}
                     a href=(&url) target="_blank" rel="noopener noreferrer"{(id)(icon("out"))}
@@ -595,7 +599,6 @@ fn store(s: &Page) -> Markup {
         }@else if s.shop_message.is_empty(){
             div.panel.shop-empty{
                 div.shop-intro{
-                    div.shop-sketch{(illustration("map"))(illustration("compass"))(illustration("pack"))}
                     h2{"探索创意工坊"}
                     p{"输入模组名称、链接或 ID，也可以从近期热门开始。"}
                 }

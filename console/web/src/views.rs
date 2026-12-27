@@ -78,6 +78,46 @@ mod tests {
         assert!(set.contains("option-199"));
     }
     #[test]
+    fn covers_only_show_the_exact_workshop_preview() {
+        let mut s = Page::default();
+        let id = "123456789";
+        let image = "https://images.steamusercontent.com/ugc/12345/ABCDE/";
+        s.room.mods.push(Mod {
+            id: id.into(),
+            name: "示例模组".into(),
+            ..Default::default()
+        });
+        let text = workshop::tiles(&s).into_string();
+        assert!(text.contains("示例模组") && text.contains("filedetails/?id=123456789"));
+        assert!(!text.contains("mod-cover") && !text.contains("atlas.svg"));
+        let mut item = WorkshopItem {
+            preview: "https://example.invalid/ugc/12345/ABCDE/".into(),
+            ..Default::default()
+        };
+        s.summary
+            .maintenance
+            .library
+            .insert(id.into(), item.clone());
+        assert!(!workshop::tiles(&s).into_string().contains("<img"));
+        item.preview = image.into();
+        s.shop_page = Some(WorkshopPage {
+            hits: vec![WorkshopHit {
+                id: "987654321".into(),
+                info: item.clone(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        assert!(!workshop::tiles(&s).into_string().contains("<img"));
+        s.shop_page.as_mut().unwrap().hits[0].id = id.into();
+        assert!(workshop::tiles(&s).into_string().contains(image));
+        s.shop_page = None;
+        s.summary.maintenance.library.insert(id.into(), item);
+        let html = workshop::tiles(&s).into_string();
+        assert!(html.contains(&format!("<img src=\"{image}?")));
+        assert!(!html.contains("atlas.svg"));
+    }
+    #[test]
     fn bulk_changes_are_limited_to_visible_mods_on_the_right_world() {
         let mut s = Page {
             room: Room::new(1),
