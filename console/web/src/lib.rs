@@ -2,6 +2,7 @@
 mod art;
 mod edit;
 mod views;
+mod world_icons;
 use camp_core::*;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
@@ -25,6 +26,7 @@ pub(crate) struct Page {
     panel_switch: bool,
     download_profile: String,
     summary: Summary,
+    icons: world_icons::Icons,
     room: Room,
     route: String,
     tab: usize,
@@ -328,6 +330,7 @@ fn draw() {
         root.set_inner_html(&html)
     }
     freeze_fields(&d);
+    world_icons::update();
     if let Some(log) = d.get_element_by_id("log") {
         if let Some((at, false)) = old_log {
             log.set_scroll_top(at)

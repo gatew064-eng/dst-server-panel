@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Campfire for Ubuntu x86_64. SHA-256 is pinned to this exact tagged release.
-# campfire-release-v1 2.5.1 10585612 377f3de7ba4674f01e9c3d920df5eb25cfb92dfcc7a15d5817ef2ca6afda771c
+# campfire-release-v1 2.5.1 10475939 2445f1e0a7f77409c737de0bc6acf799b63f513bda3120cc9ed46ed451b376e7
 # The last line starts the installer. An interrupted download cannot run a partial function.
 set -euo pipefail
 install_campfire() (
     set -euo pipefail
     export PATH=/usr/sbin:/usr/bin:/sbin:/bin
     umask 077
-    local version='2.5.1' sha='377f3de7ba4674f01e9c3d920df5eb25cfb92dfcc7a15d5817ef2ca6afda771c' bytes='10585612'
+    local version='2.5.1' sha='2445f1e0a7f77409c737de0bc6acf799b63f513bda3120cc9ed46ed451b376e7' bytes='10475939'
     local repo='gatew064-eng/dst-server-panel'
     local file="Campfire-$version-Ubuntu-x86_64.tar.gz"
     local url="https://github.com/$repo/releases/download/v$version/$file"

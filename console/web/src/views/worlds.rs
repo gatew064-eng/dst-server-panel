@@ -167,9 +167,8 @@ fn picker(s: &Page) -> Markup {
             @for (index,english) in WORLDS.iter().enumerate() {
                 @let w=&r.world[index];
                 button type="button" data-act="shard" data-id=(index) aria-pressed=(index==s.world) class=(if index==s.world{"picked"}else{""}){
-                    img class="panorama" alt="" src=(if index==0{"/master.webp"}else{"/caves.webp"});
                     span.picker-text{
-                        strong{(icon(if index==0{"tree"}else{"cave"}))(world(index)) small{(english)}}
+                        strong{(world(index)) small{(english)}}
                         span{
                             @if index==1&&!r.caves{"未启用"}
                             @else{(if w.level.is_some(){"导入的世界"}else{preset_name(&w.preset)})" · UDP "(w.port)}
@@ -189,7 +188,7 @@ pub(crate) fn editor(s: &Page) -> Markup {
     html! {
         (picker(s))
         @if i==1 && !r.caves {
-            article.panel.padded.wg-off{(illustration("skylight"))(setting("启用洞穴","开启后可以设置洞穴端口、资源与生物。","caves",false))}
+            article.panel.padded.wg-off{(setting("启用洞穴","开启后可以设置洞穴端口、资源与生物。","caves",false))}
         } @else {
             section.wg-tools aria-label="世界选项工具"{
                 div.wg-bar{
@@ -249,7 +248,7 @@ fn card(s: &Page, item: &Entry) -> Markup {
     let legacy = current.is_some_and(|v| !choices.iter().any(|c| c.0 == v));
     html! {
         div.wg-tile data-key=(key) data-set=(custom) {
-            div.wg-art aria-hidden="true"{(illustration(glyph))}
+            canvas.wg-art data-art=(glyph) width="64" height="64" hidden aria-hidden="true"{}
             div.wg-detail{
                 div.wg-caption{
                     strong title=(format!("{label} · {key}")){(label)}
@@ -287,7 +286,6 @@ fn network(s: &Page) -> Markup {
     html! {
         article.panel.padded.wg-ports{
             div.wg-port-heading{
-                (illustration("compass"))
                 div{h2{(world(s.world))"网络端口"} p{"同一台服务器上运行的世界需要使用不同端口。"}}
             }
             div.grid3{
@@ -408,7 +406,6 @@ fn results(s: &Page) -> Markup {
                 div.wg-grid{
                     @for key in extra {
                         div.wg-extra{
-                            (illustration("scroll"))
                             div{strong{(key)} small{(w.options.get(key).map_or("Lua 自定义",String::as_str))}}
                         }
                     }
@@ -433,6 +430,7 @@ pub(crate) fn filter_results() {
             )
         });
         node.set_inner_html(&html);
+        crate::world_icons::update();
         if let Ok(buttons) = d.query_selector_all("[data-act=world-group]") {
             for n in 0..buttons.length() {
                 if let Some(button) = buttons
@@ -468,6 +466,7 @@ pub(crate) fn change(action: &str, key: &str, value: &str) {
         node.set_outer_html(&state(|s| {
             card(s, lookup(s.world, key).unwrap()).into_string()
         }));
+        crate::world_icons::update();
         let target = if matches!(action, "world-prev" | "world-next") {
             format!(r#"{selector} button[data-act="{action}"]:not(:disabled)"#)
         } else {
@@ -538,14 +537,16 @@ mod tests {
         assert!(!apply(&mut s, "world-reset", "worms", ""));
     }
     #[test]
-    fn visual_catalog_has_unique_keys_and_bundled_art() {
-        let atlas = include_str!("../../atlas.svg");
+    fn visual_catalog_has_unique_keys_and_named_game_textures() {
         for (i, quick) in QUICK.iter().enumerate() {
             let mut seen = std::collections::BTreeSet::new();
             for g in groups(i) {
                 for &(k, _, art, choices) in g.items {
                     assert!(seen.insert(k), "{k}");
-                    assert!(atlas.contains(&format!("id=\"{art}\"")), "{art}");
+                    assert!(
+                        matches!(art.split_once('/'), Some(("g" | "s", name)) if valid_key(name)),
+                        "{art}"
+                    );
                     assert!(
                         choices
                             .iter()

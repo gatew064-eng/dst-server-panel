@@ -151,7 +151,6 @@ pub fn dialog(s: &Page) -> Markup {
                 div.dialog-head{
                     @if mode=="mod"{
                         div.mod-dialog-title{
-                            span{(illustration(if s.mod_id.is_empty(){"crate"}else{"book"}))}
                             div{h2{(caption)} @if !s.mod_name.is_empty(){p{(&s.mod_name)}}}
                         }
                     }@else{h2{(caption)}}

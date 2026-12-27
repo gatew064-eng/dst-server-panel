@@ -2,7 +2,9 @@
 
 [使用与部署](../README.md) · [验证记录](../docs/VALIDATION.md) · [依赖与运行库来源](../THIRD_PARTY.md)
 
-世界设置的交互位于 `web/src/views/worlds.rs`，选项定义在 `web/src/views/worlds/catalog.rs`。增补选项时核对适用世界、地图生成阶段、配置键和可选值，并确认对应图标已在 `web/atlas.svg` 中定义。共享图标表嵌入程序，显示本地图标无需连接外部服务。
+世界设置的交互位于 `web/src/views/worlds.rs`。增补 `web/src/views/worlds/catalog.rs` 时，核对专服 `map/customize.lua` 的配置键、作用范围、可选值及实际贴图名。名称前缀 `g/` 表示 `worldgen_customization`，`s/` 表示 `worldsettings_customization`。两套图集有重名项，不能混用。
+
+`service/src/world_icons.rs` 仅读取当前游戏目录 `data/images` 下两套指定的 XML 和 KTEX 图集，不执行游戏脚本。登录后首次进入世界设置时，通过 `GET /api/world-icons` 取得 64 像素的 BC3 缩略图。浏览器中的 `web/src/world_icons.rs` 只绘制当前显示的选项，缺少素材时保留文字。不要将游戏图集加入仓库或安装包。
 
 ## 编译 Ubuntu 原生版
 

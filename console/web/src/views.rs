@@ -10,13 +10,6 @@ mod updates;
 pub(super) mod workshop;
 pub(super) mod worlds;
 
-fn illustration(name: &str) -> Markup {
-    html! {
-        svg class="illustration" aria-hidden="true" focusable="false" viewBox="0 0 64 64" fill="none" stroke="#303b40" stroke-width="2.35" stroke-linejoin="round" stroke-linecap="round" {
-            use href=(format!("/atlas.svg#{name}")) {}
-        }
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;

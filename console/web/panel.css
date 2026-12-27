@@ -724,17 +724,6 @@ fieldset{border:0;padding:0;min-inline-size:0}
   .room-config .block{min-width:0}
   .room-config .block+.block .setting{padding-block:21px}
 }
-.tabs.world-picker{display:grid;width:100%;padding:0;grid-template-columns:1fr 1fr;gap:var(--gap);border-radius:0;margin-bottom:var(--gap);background:transparent;overflow:visible}
-.tabs.world-picker button{height:clamp(100px,8.6vw,144px);border-radius:var(--radius);padding:18px 23px;justify-content:space-between;position:relative;isolation:isolate;background:#10252a;overflow:hidden;border:0;text-align:left;color:white;align-items:flex-end}
-.world-picker button:after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(95deg,#081b26cb,#06191d33 62%,#16313e0a)}
-.world-picker button:not(.picked){filter:saturate(.78)}
-.world-picker button:not(.picked) img{opacity:.78}
-.world-picker button:not(.picked):hover img{opacity:1}
-.tabs.world-picker .picked{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--ember)}
-.picker-current{width:26px;height:26px;display:grid;place-items:center;align-self:flex-start;position:absolute;right:16px;top:16px;border-radius:50%;background:#ff975a;color:#17262c}
-.picker-current .ico{width:17px;height:17px;stroke-width:2.5}
-.picker-text strong{display:flex;gap:8px;align-items:center;font-size:21px}
-.picker-text small{font-size:11px;color:#eff8fa;text-transform:uppercase;letter-spacing:.15em;display:block;margin-top:5px}
 .world-config .tabheader h2{font-size:17px}
 .world-config .section-title{margin-bottom:16px}
 .world-config .hint{margin-bottom:21px}
@@ -881,9 +870,6 @@ fieldset{border:0;padding:0;min-inline-size:0}
 }
 @media(max-width:755px){
   .rule-summary{display:none}.room-config .tabheader .tabs{width:100%}.room-config .tabheader .tabs button{flex:1}
-  .tabs.world-picker button{height:96px;padding:14px}
-  .picker-current{width:20px;height:20px;right:10px;top:9px}.picker-current .ico{width:14px;height:14px}
-  .picker-text strong{font-size:18px;gap:5px}.picker-text small{font-size:10px}
   .world-config .tabheader{padding:13px 16px}
   .room-art{width:73px;height:51px}
   .room-entry .list-key{gap:11px}
@@ -903,9 +889,6 @@ fieldset{border:0;padding:0;min-inline-size:0}
   .mod-info .mod-cover{flex-basis:64px;width:64px;height:64px}
 }
 @media(max-width:510px){
-  .tabs.world-picker button{height:86px;padding:12px}
-  .picker-text .ico{width:16px;height:16px}.picker-text strong{font-size:17px}
-  .picker-text small{font-size:10px;letter-spacing:.07em}
   .sj-install>.row{width:100%}.sj-install>.row button{flex:1}
   .sj-card .sj-choice{padding:14px 12px}.sj-card .sj-title strong{font-size:14px}.sj-card .sj-title>span{font-size:12.5px}
   .sj-card .with-campfire .sj-title strong small{display:block;margin-left:0}
@@ -1137,7 +1120,6 @@ fieldset{border:0;padding:0;min-inline-size:0}
  .map-actions{padding-block:4px}
  .top-tools .tool{min-height:38px}
  html:has(.dock){scroll-padding-bottom:72px}
- .world-picker .picker-text small{letter-spacing:.04em}
  .camp-banner .badge{background:#09252ac9;border-color:#ffffff45}
  .camp-banner .badge.running,.camp-banner .badge.ready{background:#125841dc;border-color:#70e3b66e;color:white}
 }
@@ -1146,19 +1128,24 @@ fieldset{border:0;padding:0;min-inline-size:0}
  .dialog-body,.dialog-head,.dialog-foot{padding-inline:14px}
 }
 
-/* Illustrated world editor */
-.illustration{display:block;width:100%;height:100%;pointer-events:none;overflow:visible;flex:none}
-.tabs.wg-switch{gap:16px;margin-bottom:18px}
-.tabs.wg-switch button{height:clamp(96px,7.6vw,125px);padding:16px 22px}
-.wg-switch .panorama{object-position:50% 52%}
-.wg-switch .picker-text small{margin:0 0 0 3px;font-size:11px;opacity:.92}
-.wg-switch .picker-text>span{display:block;margin-top:6px;font-size:12px;color:#ecf5f7;font-weight:500}
-.wg-switch .picker-text{text-shadow:0 1px 5px #06141ae0}
-.wg-switch button:after{background:linear-gradient(84deg,#091f2ad9 0%,#0b25317a 35%,transparent 74%)}
+/* World settings use only the installed game's customization icons. */
+.tabs.world-picker{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;background:none;border-radius:0;padding:0;width:100%;margin:0 0 16px;overflow:visible}
+.tabs.world-picker button{min-width:0;height:auto;min-height:56px;border:1px solid var(--line);border-radius:10px;padding:12px 16px;background:var(--card);color:var(--sub);justify-content:space-between;gap:6px;text-align:left}
+.tabs.world-picker .picked{border-color:var(--primary);background:var(--pale);color:var(--strong);box-shadow:none}
+.tabs.world-picker button:hover{border-color:var(--primary)}
+.picker-current{color:var(--primary);flex:none;display:flex}
+.picker-current .ico{width:18px;height:18px;stroke-width:2.4}
+.picker-text{display:flex;align-items:center;gap:18px;min-width:0}
+.picker-text strong{display:flex;gap:8px;align-items:baseline;font-size:16px;font-weight:650;flex:none}
+.picker-text small{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-weight:550}
+.picker-text>span{font-weight:500;font-size:13px;line-height:1.45;color:var(--sub);overflow-wrap:anywhere}
+@media(max-width:890px),(min-width:941px) and (max-width:1110px){
+ .picker-text{flex-direction:column;align-items:flex-start;gap:3px}
+ .picker-text>span{font-size:12px}
+}
 .wg-off,.wg-port-heading,.wg-bar,.wg-preset,.wg-import,.wg-caption,.wg-value,.wg-section-head,.wg-note,.wg-matches,.wg-tile,.wg-extra{display:flex;align-items:center}
 .wg-off,.wg-port-heading{gap:14px}
 .wg-off .setting{flex:1}
-.wg-port-heading .illustration,.wg-off .illustration{width:55px;height:55px}
 .wg-port-heading{margin-bottom:22px}
 .wg-port-heading p{color:var(--muted);font-size:13px}
 .wg-tools{display:contents}
@@ -1199,11 +1186,8 @@ fieldset{border:0;padding:0;min-inline-size:0}
 .wg-tile,.wg-extra{gap:14px;min-width:0;position:relative;padding:14px 15px;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);transition:background .18s,border-color .18s,box-shadow .18s}
 .wg-tile[data-set=true]{border-color:color-mix(in srgb,var(--primary) 50%,var(--card));background:linear-gradient(110deg,color-mix(in srgb,var(--pale) 72%,transparent),transparent 85%),var(--card)}
 .wg-tile:focus-within{border-color:var(--primary)}
-.wg-art{width:clamp(53px,4.4vw,70px);aspect-ratio:1;flex:none;position:relative;display:grid;place-items:center}
-.wg-art:before{content:"";position:absolute;inset:6% 0 3% 0;border-radius:54% 42% 46% 49%;background:var(--soft);transform:rotate(-12deg)}
-.wg-art .illustration{position:relative;filter:drop-shadow(0 3px 1px #141a2515);transition:transform .24s}
-:root[data-theme=dark] .wg-art:before{background:#ffffff0a}
-:root[data-theme=dark] .illustration{filter:drop-shadow(0 1px 1px #090f17a1)}
+.wg-art{width:clamp(54px,4.5vw,70px);height:auto;aspect-ratio:1;flex:none;display:block}
+.wg-art[hidden]{display:none}
 .wg-detail{min-width:0;flex:1}
 .wg-caption{min-height:27px;gap:2px;justify-content:space-between;margin-bottom:6px}
 .wg-caption strong{font-size:14px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
@@ -1228,13 +1212,11 @@ fieldset{border:0;padding:0;min-inline-size:0}
 .wg-tile[data-set=true] .wg-step{background:var(--card);border-color:var(--edge)}
 .wg-tile[data-set=true] .wg-value select,.wg-tile[data-set=true] .wg-caption strong{color:var(--strong)}
 .wg-open{width:100%}
-.wg-extra .illustration{width:42px;height:42px}
 .wg-extra div{overflow-wrap:anywhere;min-width:0}
 .wg-extra small{margin-top:4px;display:block}
 @media(hover:hover){
  .wg-tile:hover{border-color:var(--edge);box-shadow:var(--float)}
  .wg-tile[data-set=true]:hover{border-color:var(--primary)}
- .wg-tile:hover .illustration{transform:translateY(-2px) rotate(-5deg)}
 }
 @media(min-width:941px) and (max-width:1340px),(min-width:761px) and (max-width:940px){
  .wg-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -1273,27 +1255,25 @@ fieldset{border:0;padding:0;min-inline-size:0}
  .wg-art{width:54px}
  .wg-reset{height:32px;width:32px;margin:-3px -4px -3px 0}
  .wg-reset:after{position:absolute;content:"";inset:-4px}
- .tabs.wg-switch{gap:12px;margin-bottom:14px}
- .tabs.wg-switch button{padding:14px;height:96px;border-radius:13px}
- .wg-switch .picker-current{width:21px;height:21px;top:9px;right:9px}
- .wg-switch .picker-current .ico{width:14px;height:14px}
+ .tabs.wg-switch{gap:9px;margin-bottom:12px}
+ .tabs.wg-switch button{padding:10px 11px;position:relative}
+ .wg-switch .picker-current{position:absolute;top:11px;right:10px}
+ .wg-switch .picker-current .ico{width:15px;height:15px}
 }
 @media(max-width:560px){
  .wg-switch .picker-text small,.wg-preset>.ico{display:none}
- .wg-switch .picker-text>span{font-size:11px;letter-spacing:-.02em;white-space:nowrap}
- .tabs.wg-switch button{padding:12px 10px;height:85px}
- .wg-switch button:after{background:linear-gradient(25deg,#061b28ec,#0617236b 65%,transparent)}
+ .wg-switch .picker-text>span{font-size:11px;letter-spacing:-.02em;white-space:normal}
  .wg-preset{gap:6px}
  .wg-grid{gap:9px}
  .wg-tile{display:grid;grid-template-columns:42px 1fr;grid-template-rows:45px 41px;padding:9px 10px 10px;gap:7px;border-radius:13px}
  .wg-detail{display:contents}
  .wg-art{width:42px;grid-area:1/1}
  .wg-caption{grid-area:1/2;min-width:0;margin:0;gap:0}
+ .wg-art[hidden]+.wg-detail .wg-caption{grid-column:1/-1}
  .wg-caption strong{font-size:13px;white-space:normal;overflow:visible}
  .wg-step,.wg-open{grid-area:2/1/3/-1;grid-template-columns:36px minmax(0,1fr) 36px}
  .wg-value select{font-size:13px}
  .wg-extra{grid-column:1/-1}
- .wg-port-heading .illustration{width:44px;height:44px}
  .wg-port-heading{gap:10px}
  .wg-port-heading h2{font-size:16px}
 }
@@ -1391,7 +1371,6 @@ fieldset{border:0;padding:0;min-inline-size:0}
 .shop-intro{text-align:center;padding:22px 14px 3px}
 .shop-intro p{font-size:13px;margin-top:7px;color:var(--muted)}
 .mod-dialog-title{gap:12px;min-width:0;overflow:hidden}
-.mod-dialog-title>span{width:42px;height:42px;padding:4px;flex:none;display:grid;place-items:center;background:var(--sand);border-radius:12px}
 .mod-dialog-title>div{min-width:0}
 .mod-dialog-title p{font-size:12px;color:var(--muted);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .mod-dialog-title h2{font-size:17px}
@@ -1492,7 +1471,6 @@ fieldset{border:0;padding:0;min-inline-size:0}
  .mod-grid.compact .mod-worlds{gap:4px}
  .mod-grid.compact .mod-health{font-size:11px}
  .mod-grid.compact .mod-tools .ico{width:15px}
- .mod-dialog-title>span{width:36px;height:36px}
 }
 @media(max-width:375px){
  .mod-hub .mod-prefs{gap:6px}

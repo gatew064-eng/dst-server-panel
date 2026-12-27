@@ -518,9 +518,38 @@ async fn exit(State(s): State<App>, h: HeaderMap) -> Http {
     s.exit.notify_one();
     data(Ok(json!({"ok":true})))
 }
+async fn world_icons(State(s): State<App>, h: HeaderMap) -> Http {
+    let user = access(&s, &h)?;
+    if user.role != "owner" && user.rooms.is_empty() {
+        return Err(denied());
+    }
+    let gzip = h
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(crate::accepts_gzip);
+    let dir = s.dir.game.clone();
+    let data = tokio::task::spawn_blocking(move || {
+        // Keep extraction off the HTTP loop, and restrict its peak memory on small hosts.
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::world_icons::pack(&dir, gzip)
+    })
+    .await
+    .map_err(bad)?;
+    if data.is_empty() {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+    let mut res = ([(header::CONTENT_TYPE, "application/octet-stream")], data).into_response();
+    if gzip {
+        res.headers_mut()
+            .insert(header::CONTENT_ENCODING, "gzip".parse().unwrap());
+    }
+    Ok(res)
+}
 pub fn router() -> Router<App> {
     Router::new()
         .route("/api/state", get(state))
+        .route("/api/world-icons", get(world_icons))
         .route("/api/workshop/search", post(workshop_search))
         .route("/api/workshop/add/{id}", post(workshop_add))
         .route("/api/maintenance", get(maintenance))
