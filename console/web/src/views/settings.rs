@@ -25,14 +25,14 @@ fn secret(label: &str, k: &str, v: &str) -> Markup {
         @if !v.is_empty(){(button("clear",k,"x","清除","small quiet",false))}
     }}
 }
-const SURFACE: [(&str, &str); 5] = [
+pub(super) const SURFACE: [(&str, &str); 5] = [
     ("SURVIVAL_TOGETHER", "标准生存"),
     ("RELAXED", "轻松"),
     ("ENDLESS", "无尽"),
     ("WILDERNESS", "荒野"),
     ("LIGHTS_OUT", "永夜"),
 ];
-const CAVES: [(&str, &str); 1] = [("DST_CAVE", "标准洞穴")];
+pub(super) const CAVES: [(&str, &str); 1] = [("DST_CAVE", "标准洞穴")];
 pub(super) fn preset_name(k: &str) -> &'static str {
     SURFACE
         .iter()
@@ -48,7 +48,7 @@ pub(super) fn form(s: &Page) -> Markup {
             @match s.route.as_str(){
                 "settings"=>{(room(s))},
                 "engine"=>{(engine(s))},
-                "world"=>{(worlds(s))},
+                "world"=>{(worlds::editor(s))},
                 "mods"=>{(super::workshop::library(s))},
                 "players"=>{(members(s))},
                 _=>{}
@@ -278,105 +278,6 @@ fn room(s: &Page) -> Markup {
                         (title("存档与备份",""))
                         (num("游戏内回滚快照上限","snapshots",r.snapshot_count,1,99))
                         (setting("启动前自动备份","有历史存档时保存一份副本，备份文件会占用本机磁盘","backup_on_start",r.backup_on_start))
-                    }
-                }
-            }
-        }
-    }
-}
-const FREQ: [(&str, &str); 6] = [
-    ("", "按预设"),
-    ("never", "无"),
-    ("rare", "较少"),
-    ("default", "默认"),
-    ("often", "较多"),
-    ("always", "大量"),
-];
-const LENGTH: [(&str, &str); 8] = [
-    ("", "按预设"),
-    ("noseason", "关闭"),
-    ("veryshortseason", "极短"),
-    ("shortseason", "短"),
-    ("default", "默认"),
-    ("longseason", "长"),
-    ("verylongseason", "极长"),
-    ("random", "随机"),
-];
-fn opt(w: &World, key: &str, label: &str, choices: &[(&str, &str)]) -> Markup {
-    let val = w.options.get(key).map(String::as_str).unwrap_or("");
-    select(label, &format!("opt-{key}"), choices, val)
-}
-fn worlds(s: &Page) -> Markup {
-    let r = &s.room;
-    let i = s.world;
-    let w = &r.world[i];
-    html! {
-        div.tabs.world-picker role="group" aria-label="选择要设置的世界"{
-            @for (index,english) in WORLDS.iter().enumerate(){
-                button type="button" data-act="shard" data-id=(index) aria-pressed=(index==i) class=(if index==i{"picked"}else{""}){
-                    img class="panorama" alt="" src=(if index==0{"/master.webp"}else{"/caves.webp"});
-                    span.picker-text{
-                        strong{(icon(if index==0{"tree"}else{"cave"}))(world(index))}
-                        small{(english) @if index==1 && !r.caves{" · 未启用"}}
-                    }
-                    @if index==i{span.picker-current{(icon("check"))}}
-                }
-            }
-        }
-        article.panel.form-panel.world-config{
-            div.tabheader{
-                h2{(world(i))"设置"}
-                @if r.caves||i==0{(button("lua-world","","code","编辑 Lua 配置","small",s.locked()))}
-            }
-            @if i==1&&!r.caves{
-                div.block{(setting("启用洞穴","启用后可以管理洞穴端口和地图","caves",r.caves))}
-            }@else{
-                div.block{
-                    (title("世界端口","同一台服务器上同时运行的端口不可重复"))
-                    div.grid3{
-                        (num("游戏端口","port",w.port,1024,65535))
-                        (num("Steam 主服务器端口","steam_port",w.steam_port,1024,65535))
-                        (num("Steam 验证端口","auth_port",w.auth_port,1024,65535))
-                    }
-                }
-                div.block{
-                    (title("世界生成",""))
-                    @if s.summary.has_session.contains(&r.id)||r.seeded{
-                        (hint("当前使用已有或预生成存档。修改地图生成选项不会重建已有世界，如需新地图请在房间列表中复制配置后创建新存档。",false))
-                    }
-                    @if w.level.is_some(){
-                        div.setting{div{strong{"已导入完整世界数据"} p{"保留高级参数。可在 Lua 配置中查看和修改。"}} (button("preset-reset","","refresh","改用标准预设","small",false))}
-                    }
-                    div.grid3{
-                        @if w.level.is_none(){(select("地图预设","preset",if i==0{&SURFACE[..]}else{&CAVES[..]},&w.preset))}
-                        (opt(w,"world_size","世界大小",&[("","按预设"),("small","小"),("medium","中"),("default","大"),("huge","巨大")]))
-                        (opt(w,"branching","分支",&[("","按预设"),("never","无"),("least","最少"),("default","默认"),("most","最多")]))
-                        (opt(w,"loop","环路",&[("","按预设"),("never","无"),("default","默认"),("always","总是")]))
-                        @if i==0{
-                            (opt(w,"roads","道路",&[("","按预设"),("never","无"),("default","默认")]))
-                            (opt(w,"start_location","出生地点",&[("","按预设"),("default","默认"),("plus","加强"),("darkness","黑暗")]))
-                        }
-                    }
-                }
-                @if i==0{
-                    div.block{
-                        (title("季节与昼夜",""))
-                        div.grid3{
-                            (opt(w,"season_start","起始季节",&[("","按预设"),("default","秋季"),("winter","冬季"),("spring","春季"),("summer","夏季"),("random","随机")]))
-                            (opt(w,"day","昼夜长短",&[("","按预设"),("default","默认"),("longday","长白天"),("longdusk","长黄昏"),("longnight","长夜晚"),("onlyday","永昼"),("onlynight","永夜")]))
-                            @for(k,t)in[("autumn","秋季"),("winter","冬季"),("spring","春季"),("summer","夏季")]{(opt(w,k,t,&LENGTH))}
-                        }
-                    }
-                }
-                div.block{
-                    (title("资源与生物","这些选项写入当前分片的 overrides。可通过 Lua 编辑器补充其他选项。"))
-                    div.grid3{
-                        @for(k,t)in[("grass","草"),("sapling","树苗"),("berrybush","浆果丛"),("flint","燧石"),("rock","岩石"),("spiders","蜘蛛")]{(opt(w,k,t,&FREQ))}
-                        @if i==0{
-                            @for(k,t)in[("trees","树木"),("beefalo","皮弗娄牛"),("pigs","猪人"),("rabbits","兔子"),("bees","蜜蜂"),("hounds","猎犬袭击")]{(opt(w,k,t,&FREQ))}
-                        }@else{
-                            @for(k,t)in[("bunnymen","兔人"),("bats","蝙蝠"),("slurper","缀食者"),("lightflier","荧光飞虫"),("rocky","石虾"),("worms","蠕虫袭击")]{(opt(w,k,t,&FREQ))}
-                        }
                     }
                 }
             }

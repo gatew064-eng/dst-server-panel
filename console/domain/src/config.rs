@@ -9,6 +9,16 @@ pub fn valid_key(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
+// Random starting seasons are combinations in DST, not the literal "random".
+// Keep the generic key constraints for all other fields.
+fn world_value(key: &str, value: &str) -> bool {
+    valid_key(value)
+        || (key == "season_start"
+            && matches!(
+                value,
+                "autumn|spring" | "winter|summer" | "autumn|winter|spring|summer"
+            ))
+}
 pub fn workshop_id(s: &str) -> bool {
     (5..=18).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()) && !s.starts_with('0')
 }
@@ -80,7 +90,12 @@ pub fn validate_room(r: &Room) -> Result<(), String> {
         {
             return Err("完整世界设置过大或含有不支持的值".into());
         }
-        if w.options.len() > 250 || !w.options.iter().all(|(k, v)| valid_key(k) && valid_key(v)) {
+        if w.options.len() > 250
+            || !w
+                .options
+                .iter()
+                .all(|(k, v)| valid_key(k) && world_value(k, v))
+        {
             return Err("地图选项的名称或取值无效".into());
         }
     }

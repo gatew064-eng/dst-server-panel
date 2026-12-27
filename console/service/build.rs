@@ -7,6 +7,7 @@ fn build_assets() {
     for path in [
         "web/index.html",
         "web/icon.svg",
+        "web/atlas.svg",
         "web/boot.js",
         "web/panel.css",
         "web/camp.webp",

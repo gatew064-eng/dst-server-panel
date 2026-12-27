@@ -15,28 +15,28 @@
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/night-24.webp">
-  <img src="docs/overview-24.webp" width="100%" alt="营火 2.4 运行概览。地面、洞穴、在线玩家、主线程和内存同屏显示，使用模拟数据。">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/world-night-25.webp">
+  <img src="docs/world-25.webp" width="100%" alt="营火世界设置。切换地面和洞穴，直接调整世界大小、四季长度、自燃与猎犬袭击。">
 </picture>
 
 <p align="center">
-  <sub>营火 2.4 · 演示房间「松林湖畔」 · 图中玩家与性能数据均为模拟</sub>
+  <sub>营火 2.5　·　演示房间「松林湖畔」　·　浏览器截图使用模拟数据</sub>
 </p>
 
-## 2.4　从湖畔营地到地下洞穴
+## 2.5　给地面和洞穴配一个自己的世界
 
-**朋友说游戏卡了，先打开「运行概览」。** 看看几个人在地面、几个人在洞穴，哪个世界的主线程最忙。往下滚动，就能对照两个世界的长帧和玩家延迟。没有读数的项目会留空，等下一次有效采样。
+**想缩短冬天，或是关掉地面自燃？** 进入「世界设置 → 地面 → 常用」，找到雪花或火焰图标。点左右箭头逐档调整，也可以点中间的值直接选择。点卡片右上角的还原按钮，就能让这一项重新跟随预设。
 
-| 你想做什么 | 在哪操作 |
+| 想做什么 | 在面板里怎么操作 |
 | --- | --- |
-| 检查两个世界 | 首页分别显示地面与洞穴的天数、季节、端口、启用模组数和引擎状态。点「引擎详情」查看加载回执。 |
-| 找到改过的模组参数 | 打开「模组管理 → 配置」，点「仅看已设置」。可同时筛选分组和关键词。模组排序只改变面板显示顺序。 |
-| 快速去某个页面 | 点击顶栏放大镜，或按 `Ctrl K` / `⌘ K`。输入「端口」「备份」或「mod」，再按回车。手机底栏可以直接切换常用页面。 |
-| 查看长期表现 | 在「运行质量」查看长帧、延迟、优化前后对比和各季采样。对照需要两组可比的有效游玩样本。[如何读懂数据](docs/LOW_SPEC.md) |
+| 分开配置两个世界 | 点击森林或洞穴横幅，按中文名或配置键搜索。两边共收录 **181 个不同配置键**。标有「仅新地图」的选项只在生成地图时使用。 |
+| 核对自己改过什么 | 点「已设置」，集中查看当前世界的显式设置。保存前用「文件预览」检查导出结果。 |
+| 管理一长串模组 | 在「我的模组」按状态筛选，切换卡片或列表，批量启停当前页选中的模组。点「配置 → 仅看已设置」检查自定义参数。 |
+| 在手机上调服 | 滚动时可以直接切换分类，底部保留保存入口。[看世界设置](docs/mobile-world-25.webp) · [看模组清单](docs/mobile-mods-25.webp) · [看参数筛选](docs/mobile-options-25.webp) |
 
-**面板 v2.4.0 沿用营火版引擎 v2.3.0 和上游 StarveJIT v1.2.12。** 从 2.3 更新时保留原来的引擎选择和房间设置，无需重新下载游戏。此版改进管理界面，未增加游戏性能实测。低频双核 4 GiB 云主机上的四人双世界长档仍需实际验证。
+**从 2.4 升级**　保留原来的房间设置和引擎选择，无需重装游戏。面板 v2.5.0 沿用营火版引擎 v2.3.0 和上游 StarveJIT v1.2.12。本次更新集中在配置体验，低频双核 4 GiB 主机的四人双世界长档表现仍需实服验证。
 
-[查看登录页](docs/login-24.webp)　·　[手机预览](docs/mobile-24.webp)　·　[引擎实测](docs/ENGINE.md)　·　[更新记录](docs/UPDATES.md)
+[更新指南](docs/UPDATES.md)　·　[使用手册](docs/OPERATIONS.md)　·　[引擎实测](docs/ENGINE.md)　·　[验证记录](docs/VALIDATION.md)
 
 ## 快速安装
 
@@ -48,10 +48,10 @@
 curl -fsSL https://github.com/gatew064-eng/dst-server-panel/releases/latest/download/install.sh | bash
 ```
 
-**镜像加速**　访问 GitHub 困难时，改用这条命令安装 v2.4.0。
+**镜像加速**　访问 GitHub 困难时，改用这条命令安装 v2.5.0。
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.4.0/install.sh | bash -s -- --mirror https://gh-proxy.com
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.5.0/install.sh | bash -s -- --mirror https://gh-proxy.com
 ```
 
 两条命令任选其一。加速版通过 jsDelivr 获取脚本，优先从 gh-proxy.com 下载运行包。安装器会核对文件大小和 SHA-256。只使用你信任的脚本来源。
@@ -91,6 +91,7 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.4.0/inst
 
 | 环境 | 当前验证范围 |
 | --- | --- |
+| 面板 2.5.0 | 离线构建 Ubuntu x86-64 程序，验证世界设置导出、模组批量启停和只读权限。手机截图来自浏览器模拟。 |
 | 面板 2.4.0 | 离线构建并检查 Ubuntu x86-64 程序，浏览器使用模拟数据验证桌面与手机界面、只读权限和草稿保护。 |
 | 营火 2.3.0 | 本地 Ubuntu 24.04，2 核 4 GiB。官方专服 768999 离线双世界、六个模组，分别检查实际加载库、JIT 回执、读档与保存。详见[测量记录](docs/ENGINE.md)。 |
 | Ubuntu 24.04.3 LTS · x86-64 | 1.x 曾在本地 2 核、4 GiB 虚拟机完成专服安装、面板升级、离线双世界启动、引擎加载、读档和保存。 |
@@ -101,45 +102,54 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.4.0/inst
 
 ## 面板预览
 
-以下为 v2.4.0 网页在浏览器中的截图。演示房间、玩家、模组参数和监控数据用于展示界面。实际可用的模组选项以工坊条目和服务器解析结果为准。
+以下为 v2.5.0 的浏览器截图，使用模拟房间、模组及参数。点击图片可以放大。可用的模组选项取决于工坊条目和服务器解析结果。
+
+### 随身管理
 
 <p align="center">
-  <a href="docs/night-24.webp"><img width="75%" src="docs/night-24.webp" alt="深色主题的桌面概览"></a>
-  <a href="docs/mobile-24.webp"><img width="21.25%" src="docs/mobile-24.webp" alt="手机概览和底部导航"></a>
+  <a href="docs/mobile-world-25.webp"><img width="31%" src="docs/mobile-world-25.webp" alt="手机上的地面与洞穴设置"></a>
+  <a href="docs/mobile-mods-25.webp"><img width="31%" src="docs/mobile-mods-25.webp" alt="手机上的模组清单"></a>
+  <a href="docs/mobile-options-25.webp"><img width="31%" src="docs/mobile-options-25.webp" alt="手机上的自定义参数筛选"></a>
 </p>
 
 ### 模组管理
 
-按启用状态、待处理项目、名称或工坊文件大小整理清单。尝试更改参数时，先应用到草稿，检查后保存。文件大小和游戏运行时的内存占用是不同的指标。
+通过地面、洞穴和客户端标签确认模组用在哪一端。按名称或文件大小排序只影响清单显示。工坊文件大小不能用来估算游戏运行时的内存。
 
-![我的模组和双世界启用状态](docs/mods-24.webp)
+![模组卡片、状态筛选和批量启停入口](docs/mods-25.webp)
 
 <details>
-<summary><strong>查看大型模组配置</strong>　按关键词、分组和已设置的参数筛选</summary>
+<summary><strong>批量启停与大型模组参数</strong>　查看选中范围、分组筛选和开关</summary>
 
-![只查看已有自定义值的模组选项](docs/options-24.webp)
+![仅变更本页勾选的模组](docs/batch-25.webp)
 
-仅展示能识别的配置项。依赖游戏环境的选项可能需要手动配置。[了解动态选项和高级编辑](docs/OPERATIONS.md)
+![模组配置和自定义值](docs/options-25.webp)
+
+[了解动态选项和高级编辑](docs/OPERATIONS.md)
 
 </details>
 
 <details>
-<summary><strong>查看完整首页</strong>　长帧、在线玩家延迟与长期趋势</summary>
+<summary><strong>地面与洞穴</strong>　查看生物分类和深色模式</summary>
 
-![运行质量与历史趋势示例，全部为模拟数据](docs/performance-24.webp)
+![生物分类的图标和调档控件](docs/animals-25.webp)
+
+![洞穴设置](docs/caves-25.webp)
+
+[浅色地面](docs/world-25.webp) · [深色地面](docs/world-night-25.webp)
 
 </details>
 
-[登录](docs/login-24.webp) · [世界设置](docs/world-24.webp) · [引擎选择](docs/engine-24.webp) · [更新中心](docs/updates-24.webp) · [操作手册](docs/OPERATIONS.md)
+**沿用的 2.4 页面**　[运行概览](docs/overview-24.webp) · [深色模式](docs/night-24.webp) · [运行质量与历史趋势](docs/performance-24.webp) · [登录](docs/login-24.webp) · [引擎选择](docs/engine-24.webp) · [更新中心](docs/updates-24.webp)
 
 ## 更新与回退
 
 **v1.4.0 及以上托管版**　保存世界、停止所有房间并备份，等维护任务结束后，在「更新中心 → 营火管理面板」点击「一键更新」。网页会自动重连。如果新版无法通过原密钥登录、房间读取和版本检查，服务会自动回退。成功后也可以在同一位置恢复上个面板版本。
 
-**需要新版终端工具或旧面板无法访问 GitHub**　网页更新仅替换程序。要一并安装 v2.4.0 的证书、诊断和服务管理工具，先保存世界、停止全部房间并备份，等待下载结束或取消任务，再在已托管的服务器上执行下面一条命令。
+**需要新版终端工具或旧面板无法访问 GitHub**　网页更新仅替换程序。要一并安装 v2.5.0 的证书、诊断和服务管理工具，先保存世界、停止全部房间并备份，等待下载结束或取消任务，再在已托管的服务器上执行下面一条命令。
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.4.0/install.sh | bash -s -- --mirror https://gh-proxy.com --upgrade
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.5.0/install.sh | bash -s -- --mirror https://gh-proxy.com --upgrade
 ```
 
 使用原地址和密钥登录。手动运行 `./start.sh` 的用户请先阅读[迁移说明](docs/CONNECT.md)。
@@ -156,7 +166,7 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.4.0/inst
 
 | 来源项目 | 营火如何使用 |
 | --- | --- |
-| [DMP · miracleEverywhere/dst-management-platform-api](https://github.com/miracleEverywhere/dst-management-platform-api) | 房间与分片管理、创意工坊搜索、模组配置和受限 Lua 解析流程参考了 DMP。营火用 Rust 独立实现这些管理功能，运行时无需部署 DMP 后端或数据库。 |
+| [DMP · miracleEverywhere/dst-management-platform-api](https://github.com/miracleEverywhere/dst-management-platform-api) | 房间与分片管理、创意工坊搜索、模组配置和受限 Lua 解析流程参考了 DMP。2.5 也借鉴了其[世界图标与调档](https://github.com/miracleEverywhere/dst-management-platform-web/blob/cdeb8d56dff6a661756562110552776fba34be8f/src/views/game/components/base/levelDataSetting.vue)和[模组管理](https://github.com/miracleEverywhere/dst-management-platform-web/blob/cdeb8d56dff6a661756562110552776fba34be8f/src/views/game/components/mod/modTable.vue)的交互。营火用 Rust 独立实现这些管理功能，运行时无需部署 DMP 后端或数据库。 |
 | [StarveJIT · f1sherb0y/StarveJIT](https://github.com/f1sherb0y/StarveJIT) | 营火内置 [StarveJIT v1.2.12 的 Linux x64 专服运行库](https://github.com/f1sherb0y/StarveJIT/releases/tag/v1.2.12) `libstarvejit.so` 和 `libstarvejit_dst.so`。上游版原样保留两份文件。营火版复用上游加载器，单独从源码编译修改过的虚拟机，加入 Rust 回收和数组扫描代码。 |
 
 [查看参考代码、上游文件校验值和第三方许可证](THIRD_PARTY.md)

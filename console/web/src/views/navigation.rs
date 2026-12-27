@@ -156,8 +156,8 @@ fn keywords(key: &str) -> &'static str {
     match key {
         "overview" => "性能 玩家延迟 CPU 内存 长帧 首页",
         "engine" => "JIT 引擎优化 主线程 分配 内存",
-        "settings" => "端口 网络 权限 密码",
-        "world" => "地面 洞穴 世界生成",
+        "settings" => "网络 权限 密码",
+        "world" => "地面 洞穴 世界生成 端口 季节 资源 生物 威胁 环境 天气 地图 规则",
         "mods" => "mod 创意工坊 workshop",
         "updates" => "安装 升级 版本 下载 steamcmd",
         "backup" => "还原 存档",

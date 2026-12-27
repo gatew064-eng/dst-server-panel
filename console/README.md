@@ -2,6 +2,8 @@
 
 [使用与部署](../README.md) · [验证记录](../docs/VALIDATION.md) · [依赖与运行库来源](../THIRD_PARTY.md)
 
+世界设置的交互位于 `web/src/views/worlds.rs`，选项定义在 `web/src/views/worlds/catalog.rs`。增补选项时核对适用世界、地图生成阶段、配置键和可选值，并确认对应图标已在 `web/atlas.svg` 中定义。共享图标表嵌入程序，显示本地图标无需连接外部服务。
+
 ## 编译 Ubuntu 原生版
 
 在解压后的源码包根目录执行。需要现代 Rust 稳定版（本次使用 1.100.1）、Cargo 和相应的系统链接工具。Lua 5.1 通过 mlua 的 vendored 特性静态构建，需 C 编译器、ar 和 make，Ubuntu 可安装 `build-essential`。跨编译 musl 时还需正确的 C 交叉工具链。第一次解析 Cargo.lock 需可访问依赖缓存或 crates.io。Web 代码用 Rust 编译，不需要 Node.js。源码包保留已生成的浏览器资源，首次构建可先复用。

@@ -1,13 +1,22 @@
 use super::*;
 use crate::art::icon;
 use maud::{html, Markup};
-mod dialogs;
+pub(super) mod dialogs;
 pub(super) mod navigation;
 mod network;
 mod performance;
 mod settings;
 mod updates;
-mod workshop;
+pub(super) mod workshop;
+pub(super) mod worlds;
+
+fn illustration(name: &str) -> Markup {
+    html! {
+        svg class="illustration" aria-hidden="true" focusable="false" viewBox="0 0 64 64" fill="none" stroke="#303b40" stroke-width="2.35" stroke-linejoin="round" stroke-linecap="round" {
+            use href=(format!("/atlas.svg#{name}")) {}
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -67,6 +76,38 @@ mod tests {
         let set = dialogs::options(&s, &values).into_string();
         assert_eq!(set.matches("data-input=\"option-").count(), 1);
         assert!(set.contains("option-199"));
+    }
+    #[test]
+    fn bulk_changes_are_limited_to_visible_mods_on_the_right_world() {
+        let mut s = Page {
+            room: Room::new(1),
+            route: "mods".into(),
+            ..Default::default()
+        };
+        s.summary.role = "owner".into();
+        s.room.caves = true;
+        s.room.same_mods = false;
+        s.world = 1;
+        s.room.mods = (0..28)
+            .map(|i| Mod {
+                id: (10000000 + i).to_string(),
+                master: true,
+                caves: true,
+                ..Default::default()
+            })
+            .collect();
+        s.summary.rooms.push(s.room.clone());
+        assert!(workshop::batch(&mut s, "mod-batch", "open"));
+        assert!(workshop::batch(&mut s, "mod-batch", "page"));
+        assert_eq!(s.mod_marks.as_ref().unwrap().len(), 24);
+        s.mod_search = "10000015".into();
+        assert!(workshop::batch(&mut s, "mod-batch", "off"));
+        assert!(s.room.mods.iter().all(|m| m.master));
+        assert_eq!(s.room.mods.iter().filter(|m| !m.caves).count(), 1);
+        assert!(!s.room.mods[15].caves);
+        assert!(s.dirty && s.summary.rooms[0].mods[15].caves);
+        s.status.active = true;
+        assert!(!workshop::batch(&mut s, "mod-batch", "open"));
     }
     #[test]
     fn keyboard_navigation_respects_room_access() {

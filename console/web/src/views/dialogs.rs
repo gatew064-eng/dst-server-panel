@@ -1,5 +1,13 @@
 use super::settings::{input, select};
 use super::*;
+pub(crate) fn binary(o: &ModOption) -> bool {
+    o.list_defaults.is_none()
+        && o.choices.len() == 2
+        && o.choices[0].1 != o.choices[1].1
+        && o.choices.iter().all(|(label, value)| {
+            value.is_boolean() && !label.trim().is_empty() && label.chars().count() <= 6
+        })
+}
 pub(super) fn options(s: &Page, cfg: &std::collections::BTreeMap<String, Value>) -> Markup {
     let query = s.option_search.trim().to_lowercase();
     let matches: Vec<_> = s
@@ -22,6 +30,20 @@ pub(super) fn options(s: &Page, cfg: &std::collections::BTreeMap<String, Value>)
             @for &(i,opt) in matches.iter().skip(page*BATCH).take(BATCH){
                 @let current=cfg.get(&opt.key);
                 @let custom=current.is_some()&&!opt.choices.iter().any(|(_,v)|Some(v)==current);
+                @if !custom && binary(opt) {
+                    div.field.boolean-field data-configured=(current.is_some()){
+                        @if !opt.group.is_empty(){small.option-group{(&opt.group)}}
+                        span title=(&opt.key){(&opt.title)}
+                        div.binary-switch role="group" aria-label=(&opt.title){
+                            button type="button" data-act="pick-bool" data-id=(format!("{i}:default")) title=(format!("使用默认值 {}",opt.default)) aria-pressed=(current.is_none()){"默认"}
+                            @for (idx,(label,value)) in opt.choices.iter().enumerate(){
+                                button type="button" data-act="pick-bool" data-id=(format!("{i}:{idx}")) aria-pressed=(current==Some(value)){(label)}
+                            }
+                        }
+                        @if !opt.default.is_empty(){small.bool-default{"默认 · "(&opt.default)}}
+                        @if !opt.help.is_empty(){small.option-help title=(&opt.help){(&opt.help)}}
+                    }
+                }@else{
                 label.field data-configured=(current.is_some()){
                     @if !opt.group.is_empty(){small.option-group{(&opt.group)}}
                     span title=(&opt.key){(&opt.title)}
@@ -42,6 +64,7 @@ pub(super) fn options(s: &Page, cfg: &std::collections::BTreeMap<String, Value>)
                     }
                     }
                     @if !opt.help.is_empty(){small.option-help title=(&opt.help){(&opt.help)}}
+                }
                 }
             }
         }
@@ -125,7 +148,15 @@ pub fn dialog(s: &Page) -> Markup {
     html! {
         div.overlay{
             section class=(if wide{"dialog large"}else{"dialog"}) data-modal=(mode) role="dialog" aria-modal="true" aria-label=(caption){
-                div.dialog-head{h2{(caption)} (tool("close","","x","关闭弹窗"))}
+                div.dialog-head{
+                    @if mode=="mod"{
+                        div.mod-dialog-title{
+                            span{(illustration(if s.mod_id.is_empty(){"crate"}else{"book"}))}
+                            div{h2{(caption)} @if !s.mod_name.is_empty(){p{(&s.mod_name)}}}
+                        }
+                    }@else{h2{(caption)}}
+                    (tool("close","","x","关闭弹窗"))
+                }
                 div.dialog-body id="dialog-body"{
                     @if !desc.is_empty(){p.desc{(desc)}}
                     @match mode{

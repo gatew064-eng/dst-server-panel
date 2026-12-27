@@ -9,6 +9,7 @@
 
 ## 模组解析和远程连接
 
+- 界面交互参考 DMP 前端的[世界配置](https://github.com/miracleEverywhere/dst-management-platform-web/blob/cdeb8d56dff6a661756562110552776fba34be8f/src/views/game/components/base/levelDataSetting.vue)和[模组清单](https://github.com/miracleEverywhere/dst-management-platform-web/blob/cdeb8d56dff6a661756562110552776fba34be8f/src/views/game/components/mod/modTable.vue)。营火的分类、图标调档与批量操作由 Rust 实现。内置彩色 SVG 图标为本项目绘制，不包含 DMP 或游戏的图标素材。
 - 管理功能参考 DMP 的[工坊搜索](https://github.com/miracleEverywhere/dst-management-platform-api/blob/master/service/mod/steam.go)、[配置管理](https://github.com/miracleEverywhere/dst-management-platform-api/blob/master/service/mod/config.go)和[受限 Lua 环境](https://github.com/miracleEverywhere/dst-management-platform-api/blob/master/utils/safeLua.go)。营火未打包 DMP 服务、密钥或数据库。独立实现的关键词搜索读取 [Steam 公开工坊](https://steamcommunity.com/workshop/browse/?appid=322330) 返回的结构化数据。
 - [mlua](https://github.com/mlua-rs/mlua) 及其原生绑定使用 MIT 许可。通过 lua-src 构建的 [Lua 5.1](https://www.lua.org/manual/5.1/) 用于选项解析子进程。[Lua 5.1 许可文件](licenses/Lua-5.1.txt)。与游戏使用的 StarveJIT 分别运行。
 - 连接器调用用户操作系统的 [OpenSSH 客户端](https://man.openbsd.org/ssh.1) 和 [SCP](https://man.openbsd.org/scp.1)，没有随包分发 OpenSSH。

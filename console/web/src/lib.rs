@@ -29,6 +29,9 @@ pub(crate) struct Page {
     route: String,
     tab: usize,
     world: usize,
+    world_group: usize,
+    world_search: String,
+    world_custom: bool,
     dirty: bool,
     creating: bool,
     busy: bool,
@@ -62,6 +65,7 @@ pub(crate) struct Page {
     configured_only: bool,
     mod_search: String,
     mod_filter: usize,
+    mod_marks: Option<std::collections::BTreeSet<String>>,
     mod_page: usize,
     mod_compact: bool,
     mod_order: u8,
@@ -121,6 +125,10 @@ impl Page {
         }
         self.room = r;
         self.world = 0;
+        self.mod_marks = None;
+        self.world_group = 0;
+        self.world_search.clear();
+        self.world_custom = false;
         self.tab = 0;
         self.creating = false;
         self.dirty = false;
@@ -181,6 +189,7 @@ impl Page {
             self.checked_at = 0;
         }
         if v.active {
+            self.mod_marks = None;
             if !self.summary.active.contains(&v.room) {
                 self.summary.active.push(v.room)
             }
@@ -258,7 +267,7 @@ fn remember(k: &str, value: &str) {
 }
 fn freeze_fields(d: &Document) {
     if let Ok(all) =
-        d.query_selector_all("fieldset.frozen :is(input:not([data-input=mod_search]):not([data-input=shop_term]),select:not([data-input=shop_sort]):not([data-input=mod_order]),textarea,button:not(.tabs button):not([data-act=mod-filter]):not([data-act=mod-view]):not([data-act=mod-page]):not([data-act^=shop-]))")
+        d.query_selector_all("fieldset.frozen :is(input:not([data-input=world_search]):not([data-input=mod_search]):not([data-input=shop_term]),select:not([data-input=shop_sort]):not([data-input=mod_order]),textarea,button:not(.tabs button):not([data-act=world-group]):not([data-act=world-custom]):not([data-act=world-clear]):not([data-act=mod-filter]):not([data-act=mod-view]):not([data-act=mod-page]):not([data-act^=shop-]))")
     {
         for n in 0..all.length() {
             if let Some(el) = all.item(n).and_then(|v| v.dyn_into::<Element>().ok()) {

@@ -142,11 +142,19 @@ fn field(s: &mut Page, k: &str, v: String, b: bool) -> bool {
             redraw = true
         }
         "same_mods" => {
+            s.mod_marks = None;
             r.same_mods = b;
             s.world = 0;
             redraw = true
         }
-        "preset" => r.world[i].preset = v,
+        "preset" => {
+            if s.locked() || s.route != "world" || s.room.world[i].level.is_some() {
+                return false;
+            }
+            s.room.world[i].preset = v;
+            s.dirty = s.creating || !s.summary.rooms.iter().any(|r| r == &s.room);
+            return true;
+        }
         "auto_mods" => {
             r.auto_mods = b;
             redraw = true;
@@ -192,13 +200,6 @@ fn field(s: &mut Page, k: &str, v: String, b: bool) -> bool {
                 }
             }
         }
-        _ if k.starts_with("opt-") => {
-            if v.is_empty() {
-                r.world[i].options.remove(&k[4..]);
-            } else {
-                r.world[i].options.insert(k[4..].to_string(), v);
-            }
-        }
         _ if k.starts_with("enabled-") => {
             if let Some(m) = r.mods.iter_mut().find(|m| m.id == k[8..]) {
                 if r.same_mods || i == 0 {
@@ -229,21 +230,25 @@ fn field(s: &mut Page, k: &str, v: String, b: bool) -> bool {
     redraw
 }
 fn assign(key: String, v: String, checked: bool) {
-    let (paint, dirty) = state(|s| (field(s, &key, v, checked), s.dirty));
-    if paint {
+    if state(|s| field(s, &key, v, checked)) {
         draw()
-    } else if dirty {
-        if let Some(el) = doc().get_element_by_id("unsaved") {
-            el.set_class_name("unsaved show");
-        }
-        if let Some(el) = doc().get_element_by_id("save") {
-            let _ = el.remove_attribute("disabled");
-        }
-        if let Some(el) = doc().get_element_by_id("save-start") {
-            let _ = el.remove_attribute("disabled");
-        }
-        if let Some(el) = doc().get_element_by_id("undo") {
-            let _ = el.remove_attribute("disabled");
+    } else {
+        update_savebar()
+    }
+}
+pub(crate) fn update_savebar() {
+    let (dirty, busy) = state(|s| (s.dirty, s.busy));
+    let d = doc();
+    if let Some(el) = d.get_element_by_id("unsaved") {
+        el.set_class_name(if dirty { "unsaved show" } else { "unsaved" });
+        for id in ["save", "save-start", "undo"] {
+            if let Some(el) = d.get_element_by_id(id) {
+                if dirty && !busy {
+                    let _ = el.remove_attribute("disabled");
+                } else {
+                    let _ = el.set_attribute("disabled", "");
+                }
+            }
         }
     }
 }
@@ -265,6 +270,11 @@ pub fn input(e: Event) {
             }
             return;
         }
+        if key == "world_search" {
+            state(|s| s.world_search = n.value());
+            views::worlds::filter_results();
+            return;
+        }
         if key == "option_search" || key == "mod_search" {
             let options = key == "option_search";
             state(|s| {
@@ -273,6 +283,9 @@ pub fn input(e: Event) {
                     s.option_page = 0;
                 } else {
                     s.mod_search = n.value();
+                    if let Some(m) = s.mod_marks.as_mut() {
+                        m.clear();
+                    }
                     s.mod_page = 0;
                 }
             });
@@ -317,6 +330,10 @@ pub fn change(e: Event) {
         return;
     };
     if let Some(n) = el.dyn_ref::<web_sys::HtmlSelectElement>() {
+        if let Some(k) = key.strip_prefix("opt-") {
+            views::worlds::change("world-pick", k, &n.value());
+            return;
+        }
         if key.starts_with("option-") {
             let custom = !n.value().is_empty();
             assign(key, n.value(), false);
@@ -331,6 +348,9 @@ pub fn change(e: Event) {
         if key == "mod_order" {
             state(|s| {
                 s.mod_order = n.value().parse::<u8>().unwrap_or(0).min(4);
+                if let Some(m) = s.mod_marks.as_mut() {
+                    m.clear();
+                }
                 s.mod_page = 0;
             });
             views::replace_results(false);
@@ -1093,7 +1113,10 @@ pub fn click(act: &str, id: &str) {
             draw();
         }
         "shop-open" => {
-            state(|s| s.shop_open = id == "browse");
+            state(|s| {
+                s.mod_marks = None;
+                s.shop_open = id == "browse"
+            });
             draw()
         }
         "shop-search" => browse(id.parse().unwrap_or(1)),
@@ -1110,10 +1133,21 @@ pub fn click(act: &str, id: &str) {
                 if options {
                     s.option_page = page
                 } else {
+                    if let Some(m) = s.mod_marks.as_mut() {
+                        m.clear();
+                    }
                     s.mod_page = page
                 }
             });
-            views::replace_results(options)
+            views::replace_results(options);
+            let id = if options {
+                "option-results"
+            } else {
+                "mod-results"
+            };
+            if let Some(node) = doc().get_element_by_id(id) {
+                node.scroll_into_view();
+            }
         }
         "only-set" => {
             state(|s| {
@@ -1123,9 +1157,79 @@ pub fn click(act: &str, id: &str) {
             draw();
             focus_element(".only-set");
         }
+        "mod-mark" | "mod-batch" => {
+            if state(|s| views::workshop::batch(s, act, id)) {
+                if act == "mod-mark" || id == "page" {
+                    views::replace_results(false);
+                    if act == "mod-mark" && workshop_id(id) {
+                        focus_element(&format!(r#"[data-act="mod-mark"][data-id="{id}"]"#));
+                    } else {
+                        focus_element("[data-act=mod-batch][data-id=page]");
+                    }
+                } else {
+                    draw();
+                }
+            }
+        }
+        "pick-bool" => {
+            let Some((n, v)) = id.split_once(':') else {
+                return;
+            };
+            let Ok(idx) = n.parse::<usize>() else { return };
+            if state(|s| {
+                s.modal == "mod"
+                    && !s.locked()
+                    && !s.mod_advanced
+                    && s.options.get(idx).is_some_and(views::dialogs::binary)
+                    && matches!(v, "0" | "1" | "default")
+            }) {
+                assign(
+                    format!("option-{idx}"),
+                    if v == "default" {
+                        String::new()
+                    } else {
+                        v.to_string()
+                    },
+                    false,
+                );
+                views::replace_results(true);
+                focus_element(&format!(r#"[data-act="pick-bool"][data-id="{idx}:{v}"]"#));
+            }
+        }
+        "world-next" | "world-prev" | "world-reset" => views::worlds::change(act, id, ""),
+        "world-group" | "world-custom" | "world-clear" => {
+            state(|s| {
+                if act == "world-custom" {
+                    s.world_custom = !s.world_custom;
+                } else {
+                    s.world_search.clear();
+                    s.world_custom = false;
+                    if act == "world-group" {
+                        s.world_group = id.parse::<usize>().unwrap_or(0).min(7);
+                    }
+                }
+            });
+            draw();
+            if act == "world-clear" {
+                focus_element("[data-input=world_search]");
+            } else if act == "world-group" {
+                if win().scroll_y().unwrap_or_default() > 320.0 {
+                    if let Some(results) = doc().get_element_by_id("world-results") {
+                        results.scroll_into_view();
+                    }
+                }
+                focus_element(&format!(
+                    r#"[data-act=world-group][data-id="{}"]"#,
+                    state(|s| s.world_group)
+                ))
+            }
+        }
         "mod-filter" => {
             state(|s| {
-                s.mod_filter = id.parse::<usize>().unwrap_or(0).min(3);
+                if let Some(m) = s.mod_marks.as_mut() {
+                    m.clear();
+                }
+                s.mod_filter = id.parse::<usize>().unwrap_or(0).min(4);
                 s.mod_page = 0;
             });
             draw();
@@ -1211,9 +1315,29 @@ pub fn click(act: &str, id: &str) {
         }
         "go" | "world" => {
             state(|s| {
+                let world_group = if s.modal == "jump" && id == "world" {
+                    match s.text.trim() {
+                        "地图" | "世界生成" => 1,
+                        "环境" | "天气" | "季节" => 2,
+                        "资源" => 3,
+                        "生物" => 4,
+                        "威胁" => 5,
+                        "规则" => 6,
+                        "端口" => 7,
+                        _ => 0,
+                    }
+                } else {
+                    0
+                };
                 s.drawer = false;
                 s.clear_dialog();
+                s.mod_marks = None;
                 s.route = if act == "world" { "world" } else { id }.into();
+                if s.route == "world" {
+                    s.world_search.clear();
+                    s.world_group = world_group;
+                    s.world_custom = false;
+                }
                 s.last_poll = 0.;
                 s.tab = 0;
                 s.world = if act == "world" {
@@ -1276,7 +1400,11 @@ pub fn click(act: &str, id: &str) {
             let n = id.parse::<usize>().unwrap_or_default();
             state(|s| match act {
                 "tab" => s.tab = n,
-                "shard" => s.world = n.min(1),
+                "shard" => {
+                    s.mod_marks = None;
+                    s.mod_page = 0;
+                    s.world = n.min(1)
+                }
                 _ => s.log_shard = n.min(1),
             });
             draw()

@@ -139,6 +139,7 @@ async fn asset(req: Request) -> Response {
     let (mime, raw, packed, etag) = match req.uri().path() {
         "/" => asset_file!("text/html; charset=utf-8", "web", "index.html"),
         "/icon.svg" => asset_file!("image/svg+xml", "web", "icon.svg"),
+        "/atlas.svg" => asset_file!("image/svg+xml", "web", "atlas.svg"),
         "/camp.webp" => asset_file!("image/webp", "web", "camp.webp"),
         "/master.webp" => asset_file!("image/webp", "web", "master.webp"),
         "/caves.webp" => asset_file!("image/webp", "web", "caves.webp"),
