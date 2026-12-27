@@ -95,7 +95,7 @@ fn engine(s: &Page) -> Markup {
                 div class=(if s.summary.lab{"sj-choices"}else{"sj-choices with-campfire"}){
                     @for (id,name,ico,ver,note) in [
                         ("starvejit","StarveJIT 上游版","cpu",s.summary.package.version.as_str(),"使用上游发布的原版运行库，可在更新中心独立升级或回退。"),
-                        ("campfire","StarveJIT · 营火版","ram",CAMPFIRE_VM_VERSION,"为低配双世界主机重新编译，改进字段查询、垃圾回收和内存分配。需手动选择。"),
+                        ("campfire","StarveJIT · 营火版","ram",CAMPFIRE_VM_VERSION,"按需分配 JIT 缓存，复用实体事件字段名，回收模组释放的空闲内存页。独立选择，下次启动生效。"),
                         ("stock","官方原版","shield","","直接启动官方专服，适合游戏更新后或排查模组兼容问题。")
                     ]{
                       @if id!="campfire" || !s.summary.lab {

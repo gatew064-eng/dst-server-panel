@@ -849,7 +849,10 @@ impl<'a> Engine<'a> {
                 .any(|s| !s.players.is_empty() && s.roster_age.is_some_and(|age| age <= 40));
             for (proc, s) in self.child.iter_mut().zip(&mut self.state.shards) {
                 if let Some(proc) = proc.as_mut().filter(|p| !p.closing && s.state == "ready") {
-                    if let Some(cmd) = proc.readings.watch(occupied && !s.paused) {
+                    if let Some(cmd) = proc
+                        .readings
+                        .watch(occupied && !s.paused, s.campfire_loaded)
+                    {
                         s.frames = None;
                         let _ = proc.send(cmd);
                     }

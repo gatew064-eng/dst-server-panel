@@ -12,7 +12,7 @@ static void slots(lua_State *L) {
   static const uint32_t sizes[] = {16,24,32,40,48,56,64,72,80,88,96,112,128,160,192,256,320,384,448,512,768,832,1024,1536,1600,200,208,224,240,264,288,352,416,480,520,576,640,704,896,960,1032,1152,1280,1408};
   global_State *g=G(L);
   GG_State *gg=G2GG(g);
-  size_t live=0;
+  size_t live=0,parked=0,pages=0,missing=0;
   for (unsigned i=0;i<SJ_SLAB_NCLASSES;++i) {
 #ifdef SJ_SLAB_HOT_CLASSES
     SJSlabBin *bin=i<25?&g->sj_slab.bins[i]:&gg->camp_bins[i-25];
@@ -23,10 +23,51 @@ static void slots(lua_State *L) {
 #endif
     size_t slots=0,unused=bin->bump?(bin->bump_end-bin->bump)/sizes[i]:0;
     for(;ch;ch=ch->next) slots+=ch->total_slots;
-    if (slots<bin->free_cnt+unused) abort();
+#ifdef CAMP_HAS_PARKED_SLAB
+    size_t count=0;
+    for(CampFreeRun *p=gg->camp_runs[i];p;p=p->next) {
+      uintptr_t lo=((uintptr_t)p+sizeof(*p)+4095)&~(uintptr_t)4095;
+      uintptr_t hi=(uintptr_t)p->end&~(uintptr_t)4095;
+      if(hi<=lo) abort();
+      pages+=(hi-lo)/4096;
+      count+=(p->end-(char *)p)/sizes[i];
+    }
+    if(count!=gg->camp_parked[i]) abort();
+    unused+=count;
+    parked+=count*sizes[i];
+#endif
+    size_t reachable=0;
+    for (void *p=bin->freelist;p;p=*(void **)p) {
+      if (++reachable>slots) abort(); /* Cycle or invalid accounting. */
+    }
+    if (reachable>bin->free_cnt || slots<bin->free_cnt+unused) abort();
+    missing+=(bin->free_cnt-reachable)*sizes[i];
     live+=(slots-bin->free_cnt-unused)*sizes[i];
   }
-  printf("slots_bytes=%zu ",live);
+  printf("lost_bytes=%zu cold_slots_bytes=%zu returned_pages=%zu ",missing,parked,pages);
+#ifdef CAMP_HAS_PARKED_SLAB
+  if (missing) abort();
+#endif
+  size_t shapes=0,roots=0;
+  for (unsigned i=1;i<=gg->sj_shape_count;i++) {
+    const SJShape *sh=gg->sj_shapes[i];
+    size_t hash=sh->nkeys?(size_t)sh->hash_mask+1:0;
+#ifdef CAMP_STR_SHAPE_ROOT
+    shapes+=((offsetof(SJShape,rank)+sh->nkeys+7)&~(size_t)7)
+      + (sh->nkeys>8?sh->nkeys*sizeof(GCstr *):0) + hash;
+#else
+    shapes+=sizeof(SJShape)+sh->nkeys*sizeof(GCstr *)+hash;
+    roots+=sh->nkeys+sh->ntrans;
+#endif
+    shapes+=sh->trans_cap*sizeof(SJShapeTrans);
+  }
+  shapes+=gg->sj_shape_cap*sizeof(SJShape *);
+#ifdef CAMP_STR_SHAPE_ROOT
+  roots=gg->camp_root_count;
+  shapes+=gg->sj_shape_cap*sizeof(GCstr *);
+#endif
+  printf("slots_bytes=%zu shapes=%u shape_bytes=%zu shape_marks=%zu ",
+         live,(unsigned)gg->sj_shape_count,shapes,roots);
 }
 static int native_field(lua_State *L) {
   const char *k=luaL_checkstring(L,2);

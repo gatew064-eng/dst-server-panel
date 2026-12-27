@@ -87,7 +87,7 @@ pub struct Room {
     pub auto_mods: bool,
 }
 pub const SJ_VERSION: &str = "1.2.12";
-pub const CAMPFIRE_VM_VERSION: &str = "2.2.0";
+pub const CAMPFIRE_VM_VERSION: &str = env!("CARGO_PKG_VERSION");
 // A v2.0 rollback must still be able to read a room saved with both
 // switches on. Retain the recognized compact profile and add one flag.
 mod stored_tuning {

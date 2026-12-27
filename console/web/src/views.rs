@@ -493,7 +493,7 @@ fn component_summary(s: &Page) -> String {
             return "等待分片确认".into();
         }
         return if s.room.uses_campfire() {
-            format!("{yes} / {total} 个分片已确认营火版 JIT")
+            format!("{yes} / {total} 个分片已确认营火版 {CAMPFIRE_VM_VERSION} JIT")
         } else {
             format!("{yes} / {total} 个分片已确认 JIT 开启")
         };

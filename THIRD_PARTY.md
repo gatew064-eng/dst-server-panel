@@ -35,8 +35,8 @@
 
 营火版复用上表的原始 `libstarvejit_dst.so`。独立的 `libstarvejit.so` 由营火项目从 [StarveJIT 的固定提交](https://github.com/f1sherb0y/StarveJIT/tree/b238f7c615f1eea7d01355f233d0e7856ce90f18/vm) 修改并编译，加入 Rust 辅助函数，调整字段查询、方法 JIT、回收与内存分配。该变体由营火项目独立发布和维护。
 
-- 营火版 v2.2.0 虚拟机共 1,637,112 字节，SHA-256 为 `16c9874dffc1c26773800fd55f187b313d6848d9f02ad2ca02bc3e769db5f05e`。
-- [源码补丁、Rust 实现和构建步骤](https://github.com/gatew064-eng/dst-server-panel/tree/v2.2.0/engines/Campfire-2.2.0) · [运行说明](docs/ENGINE.md)
+- 营火版 v2.3.0 虚拟机共 1,643,088 字节，SHA-256 为 `2aa93107393d7f0cc3121230289befff6e64d3dc45401ba698ed0e46a973f2ab`。
+- [源码补丁、Rust 实现和构建步骤](https://github.com/gatew064-eng/dst-server-panel/tree/v2.3.0/engines/Campfire-2.3.0) · [运行说明](docs/ENGINE.md)
 
 - [StarveJIT 授权与声明](licenses/StarveJIT.txt)
 - [LuaJIT、Lua 与 dlmalloc 声明](licenses/LuaJIT.txt)

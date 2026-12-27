@@ -14,7 +14,11 @@ const IMAGE: [&[u8]; 2] = [
     include_bytes!("../../../engines/StarveJIT-1.2.12/libstarvejit_dst.so"),
     include_bytes!("../../../engines/StarveJIT-1.2.12/libstarvejit.so"),
 ];
-const CAMPFIRE: &[u8] = include_bytes!("../../../engines/Campfire-2.2.0/libstarvejit.so");
+const CAMPFIRE: &[u8] = include_bytes!(concat!(
+    "../../../engines/Campfire-",
+    env!("CARGO_PKG_VERSION"),
+    "/libstarvejit.so"
+));
 impl Layout {
     fn selection(&self) -> Result<Selection, String> {
         let path = self.root.join("engine-selection.json");
@@ -211,6 +215,10 @@ mod tests {
         let copy: Room = serde_json::from_value(saved).unwrap();
         assert!(copy.uses_campfire() && copy.tuning == Tuning::Combined);
         let camp = catalog::manifest(std::path::Path::new(catalog::CAMPFIRE_DIR)).unwrap();
+        assert_eq!(
+            catalog::CAMPFIRE_DIR,
+            format!("campfire-{CAMPFIRE_VM_VERSION}")
+        );
         let upstream = catalog::built_in();
         assert_eq!(camp.games, upstream.games);
         assert_eq!(camp.libs[0], upstream.libs[0]);

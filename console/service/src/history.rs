@@ -63,16 +63,34 @@ pub fn environment(
     finish(h)
 }
 
+#[derive(Default, Clone, Copy, Serialize, Deserialize)]
+struct Intervals {
+    frames: u64,
+    long: u64,
+    severe: u64,
+    worst: u32,
+}
+impl Intervals {
+    fn add(&mut self, d: &Self) {
+        self.frames = self.frames.saturating_add(d.frames);
+        self.long = self.long.saturating_add(d.long);
+        self.severe = self.severe.saturating_add(d.severe);
+        self.worst = self.worst.max(d.worst);
+    }
+}
+
 #[derive(Default, Clone, Serialize, Deserialize)]
 struct Totals {
     secs: u64,
     main: f64,
     cpu: f64,
     pss: f64,
-    frames: u64,
-    long: u64,
-    severe: u64,
-    worst: u32,
+    // Preserve 2.1/2.2 on-disk totals on downgrade. Their time source
+    // cannot be checked retroactively. Display only validated windows.
+    #[serde(flatten)]
+    previous: Intervals,
+    #[serde(default)]
+    checked: Intervals,
     ping_sum: u64,
     pings: u64,
     max_ping: u32,
@@ -83,10 +101,8 @@ impl Totals {
         self.main += d.main;
         self.cpu += d.cpu;
         self.pss += d.pss;
-        self.frames = self.frames.saturating_add(d.frames);
-        self.long = self.long.saturating_add(d.long);
-        self.severe = self.severe.saturating_add(d.severe);
-        self.worst = self.worst.max(d.worst);
+        self.previous.add(&d.previous);
+        self.checked.add(&d.checked);
         self.ping_sum = self.ping_sum.saturating_add(d.ping_sum);
         self.pings = self.pings.saturating_add(d.pings);
         self.max_ping = self.max_ping.max(d.max_ping);
@@ -99,10 +115,10 @@ impl Totals {
             main: round(self.main / d),
             cpu: round(self.cpu / d),
             pss: round(self.pss / d),
-            frames: self.frames,
-            long: self.long,
-            severe: self.severe,
-            worst_ms: self.worst,
+            frames: self.checked.frames,
+            long: self.checked.long,
+            severe: self.checked.severe,
+            worst_ms: self.checked.worst,
             ping_ms: (self.pings > 0).then(|| round(self.ping_sum as f64 / self.pings as f64)),
             max_ping_ms: (self.pings > 0).then_some(self.max_ping),
         }
@@ -124,6 +140,10 @@ struct Policy {
     engine: GameEngine,
     #[serde(default)]
     campfire_vm: bool,
+    // In 2.2 the only enhanced VM was 2.2.0. Keep that history readable
+    // and compare it under the same upstream ABI and game fingerprint.
+    #[serde(default)]
+    campfire_version: [u32; 3],
     tuning: Tuning,
     auto: bool,
     fixed: bool,
@@ -134,6 +154,11 @@ impl Policy {
         Self {
             engine: r.engine,
             campfire_vm: r.uses_campfire(),
+            campfire_version: if r.uses_campfire() {
+                crate::catalog::ver(CAMPFIRE_VM_VERSION).expect("version of bundled VM")
+            } else {
+                [0; 3]
+            },
             tuning: crate::resources::profile(r, false),
             auto: enabled && r.auto_threads,
             fixed: enabled && !r.auto_threads && r.split_threads,
@@ -151,9 +176,13 @@ impl Policy {
             "系统调度"
         };
         let vm = if self.campfire_vm {
-            "营火版"
+            let [major, minor, patch] = match self.campfire_version {
+                [0, 0, 0] => [2, 2, 0],
+                v => v,
+            };
+            format!("营火版 {major}.{minor}.{patch}")
         } else {
-            "上游版"
+            String::from("上游版")
         };
         format!("{vm} · {} · {mode}", self.tuning.label())
     }
@@ -417,10 +446,14 @@ impl Recorder {
             let old = std::mem::replace(&mut self.seq[i], seq);
             if seq != old && !s.paused && stable && old.0 == s.pid {
                 if let Some(f) = s.frames {
-                    sample.frames += f.total as u64;
-                    sample.long += f.long as u64;
-                    sample.severe += f.severe as u64;
-                    sample.worst = sample.worst.max(f.peak_ms);
+                    let gap = Intervals {
+                        frames: f.total as u64,
+                        long: f.long as u64,
+                        severe: f.severe as u64,
+                        worst: f.peak_ms,
+                    };
+                    sample.checked.add(&gap);
+                    sample.previous.add(&gap);
                 }
                 for ping in s.players.iter().filter_map(|p| p.ping_ms) {
                     sample.pings += 1;
@@ -622,11 +655,38 @@ mod tests {
         assert_eq!(view.before.unwrap().avg.main, 70.);
         assert_eq!(view.current.unwrap().avg.main, 60.);
         let prior = rec.policy;
+        let mut older = serde_json::to_value(&rec.data.days[0].stats).unwrap();
+        older.as_object_mut().unwrap().remove("checked");
+        let old_stats: Totals = serde_json::from_value(older).unwrap();
+        assert_eq!(old_stats.avg().frames, 0);
+        assert!(old_stats.previous.frames > 0 && old_stats.avg().seconds > 0);
+        assert!(old_stats.avg().pss > 0.);
         r.campfire_vm = true;
         assert_eq!(configuration(&r), conf);
         rec.policy = Policy::of(&r);
         assert!(prior != rec.policy);
-        assert!(rec.policy.label().contains("营火版"));
+        assert!(rec.policy.label().contains(CAMPFIRE_VM_VERSION));
+        let mut old_record = serde_json::to_value(rec.policy).unwrap();
+        old_record
+            .as_object_mut()
+            .unwrap()
+            .remove("campfire_version");
+        let legacy: Policy = serde_json::from_value(old_record).unwrap();
+        let mut history = Archive::default();
+        history.case(key, [2, 2], legacy).current.stats.secs = MIN_STAGE;
+        let upgraded = history.case(key, [2, 2], rec.policy);
+        assert_eq!(upgraded.current.stats.secs, 0);
+        assert!(upgraded
+            .before
+            .as_ref()
+            .unwrap()
+            .policy
+            .label()
+            .starts_with("营火版 2.2.0"));
+        assert!(history
+            .dashboard(key, rec.policy, Some([4, 0]))
+            .before
+            .is_none());
         assert!(rec
             .data
             .case(key, [2, 2], rec.policy)
