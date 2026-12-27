@@ -1,8 +1,14 @@
-//! Tiny offline icon and landscape set drawn specifically for the dashboard.
+//! The bundled line icons never require an icon font or external request.
 use maud::{Markup, PreEscaped};
-use std::fmt::Write;
 pub fn icon(n: &str) -> Markup {
     let d=match n {
+        "sun"=>"M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
+        "moon"=>"M20.9 14.4A9 9 0 0 1 9.6 3.1a9.12 9.12 0 1 0 11.3 11.3Z",
+        "sidebar"=>"M4 3.5h16Q22 3.5 22 6v12q0 2.5-2 2.5H4Q2 20.5 2 18V6q0-2.5 2-2.5ZM9 4v16",
+        "chart"=>"M3 17l5-6 4 3 7-9m-5 0h5v5M3 21h18",
+        "calendar"=>"M4 5h16q1 0 1 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 1-2M3 10h18M8 3v4m8-4v4M7 14h1m3 0h1m3 0h1M7 17h1m3 0h1",
+        "enter"=>"M20 5v8a2 2 0 0 1-2 2H4m5-5-5 5 5 5",
+        "pulse"=>"M2 12h5l3-9 4 18 3-9h5",
         "grid"=>"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
         "list"=>"M4 5h1M9 5h11M4 12h1M9 12h11M4 19h1M9 19h11",
         "out"=>"M14 4h6v6m0-6-10 10M10 5H5v14h14v-5",
@@ -54,102 +60,4 @@ pub fn icon(n: &str) -> Markup {
     PreEscaped(format!(
         r#"<svg class="ico" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{d}"/></svg>"#
     ))
-}
-fn tree(x: i32, y: i32, h: i32, color: &str, o: &mut String) {
-    let s = h as f32 / 100.;
-    let _ = write!(
-        o,
-        r#"<path transform="translate({x} {y}) scale({s})" fill="{color}" d="M0-100l-12 32 6-2-13 22 10-2-16 24 12-3-18 25 28-4v12h6V-8l26 4-18-25 12 3-15-24 10 2-13-22 6 2Z"/>"#
-    );
-}
-pub fn landscape(cave: bool) -> Markup {
-    let mut out = String::from(
-        r#"<svg aria-hidden="true" class="land" viewBox="0 0 580 164" preserveAspectRatio="xMidYMid slice">"#,
-    );
-    if !cave {
-        out.push_str(r##"<defs><linearGradient id="warm" x2="0" y2="1"><stop stop-color="#84bdb1"/><stop offset=".62" stop-color="#f7e7b7"/><stop offset="1" stop-color="#e49e65"/></linearGradient><radialGradient id="sun"><stop stop-color="#ffefac"/><stop offset="1" stop-color="#ffeaab" stop-opacity="0"/></radialGradient></defs>
-        <path fill="url(#warm)" d="M0 0h580v164H0z"/><circle cx="359" cy="68" r="125" fill="url(#sun)"/><circle cx="359" cy="68" r="32" fill="#fff4c8"/>
-        <path d="M49 37h163l-23-4q-9-12-31-3-33-27-66-1l-18 2zm344-9h111q-41-7-42-12-27-14-47 7zm-80 23h121l-46-3q-6-5-21-2z" fill="#f7f4d6" opacity=".46"/>
-        <path fill="#9fba9e" d="M0 30l85 36 49-13 38 15 47-22 70 32 31-7 55 18 75-35 40 19 50-26 40 6v111H0z"/>
-        <path fill="#709b86" d="M0 65l110-11 60 35 34-7 77 19 47-14 61 8 77-23 34 8 80-15v102H0z"/>
-        <path fill="#4e897b" d="M0 94q83-24 169 8t210 5l95-25 106 9v72H0Z"/>
-        <path fill="#94bfaa" d="M90 110h395l65 54H0z"/><path fill="#ebdaaa" d="M311 110h91l-56 4 38 4-43 1 39 5h-61l36-5-31-2 23-3z"/>
-        <path d="M240 35q6-2 11 4 3-8 11-9m-35 19q4-1 9 3 2-6 8-7m22 0q5-2 10 2 2-5 8-6" fill="none" stroke="#435e55" stroke-width="1.8" stroke-linecap="round"/>"##);
-        for i in 0..61 {
-            let x = i * 10;
-            let dist = (x - 337i32).abs();
-            if dist > 65 {
-                let y = 119 - (dist / 16);
-                tree(x, y, 12 + (i * 17 % 27), "#437e70", &mut out)
-            }
-        }
-        out.push_str(r##"<path fill="#31665a" d="M0 98l102-9 118 19 62 13-81 9-201 27zM580 78l-71 17-78 21 149 8z"/><path fill="#183e38" d="M0 116q93 5 182 23l61 13q26 2 72 0c56-8 94-24 159-24l106-16v52H0z"/>"##);
-        for (x, y, h) in [
-            (3, 132, 137),
-            (28, 130, 74),
-            (57, 125, 109),
-            (91, 124, 60),
-            (141, 128, 63),
-            (193, 135, 43),
-            (217, 143, 50),
-            (447, 139, 55),
-            (490, 137, 88),
-            (519, 131, 61),
-            (555, 142, 132),
-            (576, 136, 98),
-        ] {
-            tree(x, y, h, "#205246", &mut out)
-        }
-        out.push_str(r##"<path fill="#153c33" d="M0 137q70-7 140 5l208 22H0zm366 27q132-48 214-38v38z"/><path fill="#efb970" d="M365 148l33-41 36 35-29 4z"/><path fill="#a46546" d="M365 148l33-41 7 39z"/><path fill="#25443a" d="M376 147l21-31-4 31z"/><path fill="#e59957" d="M334 149q-11-8 1-17l1 6 5-11q13 17-1 22z"/><path fill="#ffdc8f" d="M337 148l2-11 4 11z"/><path d="m329 153 19-6m-18 0 17 6" stroke="#754f36" stroke-width="3" stroke-linecap="round"/>"##);
-        for (x, y, h) in [
-            (16, 165, 128),
-            (82, 168, 105),
-            (119, 162, 80),
-            (163, 170, 53),
-            (473, 166, 83),
-            (535, 174, 161),
-            (575, 155, 119),
-        ] {
-            tree(x, y, h, "#143c35", &mut out)
-        }
-    } else {
-        out.push_str(r##"<defs><radialGradient id="moon" cx=".58" cy=".54" r=".65"><stop stop-color="#9adbd0"/><stop offset=".34" stop-color="#5b98a9"/><stop offset=".74" stop-color="#3d527d"/><stop offset="1" stop-color="#2a365c"/></radialGradient><linearGradient id="water" x2="0" y2="1"><stop stop-color="#85d8ce"/><stop offset="1" stop-color="#243456"/></linearGradient></defs>
-        <path fill="url(#moon)" d="M0 0h580v164H0z"/>
-        <path fill="#def9e8" opacity=".16" d="M365 0 189 164h91L406 0zm60 0L299 164h27L440 0z"/>
-        <path fill="#3d6888" d="M0 0h320l-13 37-7-20-20 61-11-32-19 31-5-25-30 13-39 45 130 2 8-21 5 17 12 5 10-46 8 44 28-9 13-49 8 45 40-62-4 80h146v48H0z"/>
-        <path fill="#395578" d="M260 0q-40 44-23 79l39 20 5 17H0V0zm320 0H440l20 59-25 41-56 14 201 9z"/>
-        <path fill="url(#water)" d="M170 111h362l48 53H0z"/><path fill="#b3dfda" opacity=".72" d="M277 117h120l-74 4h58l-17 3-54 1 26 4-61-3 45-5zm-3 24h84l-41-2z"/>
-        <path fill="#29395f" d="M0 0h195l-3 16 29 12-30 70 75 25-178 24H0zm580 0H445l-39 13-16 36-9-34-76-15h275l-87 48-18 41-37 24 142 20z"/>
-        <path fill="#1b2949" d="M0 0h317l-46 14-14 29-5-23-53 5-14 47-11-35-25 19-12 43 20 24 72 19 78 22H0zm580 0H420l21 23 8 35 10-26 34 26-9 56-84 27-63 23h243z"/>
-        <path fill="#141f39" d="M0 0h114L70 36l26 67 41 24 58 13 55 24H0zm580 0h-32l-18 48 19 41-41 34-59 14-72 27h203z"/>"##);
-        for i in 0..46 {
-            let x = 104 + (i * 173 % 384);
-            let y = 18 + (i * 41 % 108);
-            let rad = if i % 3 == 0 { "1.7" } else { "0.9" };
-            let _ = write!(
-                out,
-                r##"<circle cx="{x}" cy="{y}" r="{rad}" fill="#d0eee1" opacity=".77"/>"##
-            );
-        }
-        for (x, y, h, a) in [
-            (144, 143, 44, -24),
-            (159, 145, 70, 7),
-            (176, 145, 37, 27),
-            (421, 158, 35, -21),
-            (447, 158, 58, -8),
-            (466, 154, 79, 12),
-            (473, 153, 41, 30),
-            (497, 158, 34, 22),
-            (205, 161, 25, 9),
-        ] {
-            let s = h as f32 / 70.;
-            let _ = write!(
-                out,
-                r##"<g transform="translate({x} {y}) rotate({a}) scale({s})"><path fill="#4db1b5" d="M-11 0l-2-46 13-24 14 28-5 42z"/><path fill="#92e4db" d="M-11 0l-2-46 13-24 1 24-4 46z"/><path fill="#d1faec" d="M-13-46l13-24 1 24z"/><path fill="#408aa3" d="M1-46L0-70l14 28-5 42-12 0z"/></g>"##
-            );
-        }
-        out.push_str(r##"<path fill="#101c32" d="m0 110 90 17 28 12 42-1 32 14 44 6 19 6H0zm372 54 64-17 33 4 54-17 57-35v65z"/><path d="M280 53q4-3 10 4 2-7 9-10m40 23q5-1 8 3 6-6 11-4" stroke="#244161" stroke-width="2" fill="none"/>"##);
-    }
-    out.push_str("</svg>");
-    PreEscaped(out)
 }

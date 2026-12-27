@@ -16,7 +16,7 @@ const IMAGE: [&[u8]; 2] = [
 ];
 const CAMPFIRE: &[u8] = include_bytes!(concat!(
     "../../../engines/Campfire-",
-    env!("CARGO_PKG_VERSION"),
+    camp_core::campfire_vm_version!(),
     "/libstarvejit.so"
 ));
 impl Layout {

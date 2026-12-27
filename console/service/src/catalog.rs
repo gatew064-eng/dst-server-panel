@@ -10,7 +10,7 @@ use std::{
 };
 
 pub const GAME: &str = "bin64/dontstarve_dedicated_server_nullrenderer_x64";
-pub const CAMPFIRE_DIR: &str = concat!("campfire-", env!("CARGO_PKG_VERSION"));
+pub const CAMPFIRE_DIR: &str = concat!("campfire-", camp_core::campfire_vm_version!());
 pub const CAMPFIRE_LIB: (u64, &str) = (
     1643088,
     "2aa93107393d7f0cc3121230289befff6e64d3dc45401ba698ed0e46a973f2ab",

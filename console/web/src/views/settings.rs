@@ -91,7 +91,7 @@ fn engine(s: &Page) -> Markup {
         @if !p.issue.is_empty(){(hint(&p.issue,current==GameEngine::StarveJit))}
         article.panel.form-panel.sj-card{
             div.block{
-                (title("运行方式","同一房间的地面和洞穴使用同一种引擎。保存后下次启动生效，保留地图、模组和玩家存档。"))
+                (title("选择引擎","地面与洞穴使用同一种引擎。保存后下次启动生效，原有地图、模组和玩家存档会保留。"))
                 div class=(if s.summary.lab{"sj-choices"}else{"sj-choices with-campfire"}){
                     @for (id,name,ico,ver,note) in [
                         ("starvejit","StarveJIT 上游版","cpu",s.summary.package.version.as_str(),"使用上游发布的原版运行库，可在更新中心独立升级或回退。"),
@@ -101,7 +101,7 @@ fn engine(s: &Page) -> Markup {
                       @if id!="campfire" || !s.summary.lab {
                         button type="button" class=(if chosen==id{"sj-choice chosen"}else{"sj-choice"})
                             data-act="set-engine" data-id=(id) aria-pressed=(chosen==id) disabled[locked]{
-                            span.engine-symbol{(icon(ico))}
+                            span.engine-symbol{@if id=="campfire"{img src="/icon.svg" width="36" height="36" alt="";}@else{(icon(ico))}}
                             span.sj-title{
                                 strong{(name) @if !ver.is_empty(){small{" v"(ver)}}}
                                 span{(note)}
@@ -117,7 +117,7 @@ fn engine(s: &Page) -> Markup {
             }
             @if current==GameEngine::StarveJit && !s.summary.lab {
                 div.block{
-                    (title("主机资源策略","CPU 和内存可以同时开启。停服后保存，下次启动生效。游戏逻辑、模组和网络更新频率保持原样。"))
+                    (title("资源策略","CPU 和内存优化可以同时开启。预设会保留游戏逻辑、模组和网络更新频率。"))
                     @let mode=s.room.tuning;
                     div.tune-actions{
                         (button("set-tuning","dual","cpu","套用 2 核 4G 预设","small primary",locked))
@@ -126,14 +126,18 @@ fn engine(s: &Page) -> Markup {
                     div.tuning-grid.dual{
                         @for (choice,key,on,desc) in [(Tuning::Balanced,"balanced",mode.cpu(),"为每个世界分摊机器码编译开销，减少大模组预热时的集中编译。"),(Tuning::Compact,"compact",mode.memory(),"缩小预留池和方法代码池，让分配器更早归还空闲内存。")] {
                             button type="button" class="sj-choice" data-act="set-tuning" data-id=(key) aria-pressed=(on) disabled[locked]{
-                                span.sj-title{strong{(choice.label()) " · " (if on{"已开"}else{"已关"})} span{(desc)}}
+                                span.strategy-symbol{(icon(if key=="balanced"{"cpu"}else{"ram"}))}
+                                span.sj-title{strong{(choice.label())} span{(desc)}}
                                 span.sj-check{@if on{(icon("check"))}}
                             }
                         }
                     }
-                    p.tuning-note{strong{(mode.label())}" · "(mode.description())
-                        @if campfire {" 营火版按近期分配量逐步预热，预留值为目标上限。"}
-                        " 预留量和上限不等于节省量。预热可能变慢，可在首页查看实际变化。"}
+                    div.tuning-note.policy-note{
+                        (icon("info"))
+                        div{strong{(mode.label())} " · "(mode.description())
+                        @if campfire {" 营火版按近期分配量逐步预热。"}
+                        " 预留上限与实际节省量不同。预热可能变慢，可在首页查看实际变化。"}
+                    }
                     @if s.room.caves {
                         h3.tune-heading{"主线程分配"}
                         @let active=if s.room.auto_threads{"auto"}else if s.room.split_threads{"fixed"}else{"system"};
@@ -198,8 +202,11 @@ fn engine(s: &Page) -> Markup {
 fn room(s: &Page) -> Markup {
     let r = &s.room;
     html! {
-        article.panel.form-panel{
-            div.tabheader{(tabset("tab",&["基本设置","网络与权限","运行设置"],s.tab))}
+        article.panel.form-panel.room-config data-tab=(s.tab){
+            div.tabheader{
+                (tabset("tab",&["基本设置","网络与权限","运行设置"],s.tab))
+                span.rule-summary{(icon("room")) (if s.creating{"新房间草稿".into()}else{format!("Cluster_{}",r.id)})}
+            }
             @match s.tab{
                 0=>{
                     div.block{
@@ -304,9 +311,21 @@ fn worlds(s: &Page) -> Markup {
     let i = s.world;
     let w = &r.world[i];
     html! {
-        article.panel.form-panel{
+        div.tabs.world-picker role="group" aria-label="选择要设置的世界"{
+            @for (index,english) in WORLDS.iter().enumerate(){
+                button type="button" data-act="shard" data-id=(index) aria-pressed=(index==i) class=(if index==i{"picked"}else{""}){
+                    img class="panorama" alt="" src=(if index==0{"/master.webp"}else{"/caves.webp"});
+                    span.picker-text{
+                        strong{(icon(if index==0{"tree"}else{"cave"}))(world(index))}
+                        small{(english) @if index==1 && !r.caves{" · 未启用"}}
+                    }
+                    @if index==i{span.picker-current{(icon("check"))}}
+                }
+            }
+        }
+        article.panel.form-panel.world-config{
             div.tabheader{
-                (tabset("shard",&["地面 · Master","洞穴 · Caves"],i))
+                h2{(world(i))"设置"}
                 @if r.caves||i==0{(button("lua-world","","code","编辑 Lua 配置","small",s.locked()))}
             }
             @if i==1&&!r.caves{
@@ -369,7 +388,7 @@ fn online(s: &Page) -> Markup {
     html! {
         article.panel{
             div.panel-title{
-                (title(&format!("在线玩家 · {} / {}",users.len(),s.room.players),""))
+                div.row{h2{"在线玩家"} small.count{(users.len())" / "(s.room.players)}}
                 div.row{
                     @if s.control(){
                         (button("players","","refresh","刷新名单","small",!s.active()||s.dirty))
@@ -379,9 +398,17 @@ fn online(s: &Page) -> Markup {
             }
             @if users.is_empty(){div.blank-row.compact{(icon("users"))"当前没有玩家在线"}}
             @for p in users{
-                div.list-entry{
-                    div.list-key{span.tint{(icon("users"))}div{strong{(&p.name)} p{(&p.id)" · "(&p.prefab)" · "(if p.world=="Caves"{"洞穴"}else{"地面"})}}}
-                    @if s.control(){(button("kick",&format!("{}:{}",p.world,p.id),"logout","移出","small",false))}
+                div.list-entry.player-entry{
+                    div.list-key{
+                        span.avatar{(p.name.chars().next().unwrap_or('游'))}
+                        div{strong{(&p.name)} p{(&p.id) @if !p.prefab.is_empty(){" · "(&p.prefab)}}}
+                    }
+                    div.row.player-data{
+                        @let cave=p.world=="Caves";
+                        span.place{(icon(if cave{"cave"}else{"tree"}))(if cave{"洞穴"}else{"地面"})}
+                        span.ping{(icon("pulse")) (p.ping_ms.map(|v|format!("{v} ms")).unwrap_or_else(||"—".into()))}
+                        @if s.control(){(button("kick",&format!("{}:{}",p.world,p.id),"logout","移出","small",false))}
+                    }
                 }
             }
         }

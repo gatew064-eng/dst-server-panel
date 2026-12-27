@@ -92,6 +92,24 @@ async fn static_assets_revalidate_without_an_http_listener() {
         .unwrap();
     assert_eq!(asset(req).await.status(), StatusCode::NOT_MODIFIED);
     assert!(!accepts_gzip("br, gzip;q=0"));
+    for name in ["/camp.webp", "/master.webp", "/caves.webp"] {
+        let req = Request::builder()
+            .uri(name)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let res = asset(req).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "image/webp");
+        assert_eq!(
+            res.headers()[header::CACHE_CONTROL],
+            "private, max-age=86400"
+        );
+        let body = axum::body::to_bytes(res.into_body(), 512 * 1024)
+            .await
+            .unwrap();
+        assert_eq!(&body[0..4], b"RIFF");
+        assert_eq!(&body[8..12], b"WEBP");
+    }
 }
 fn accepts_gzip(value: &str) -> bool {
     value.split(',').any(|encoding| {
@@ -121,6 +139,9 @@ async fn asset(req: Request) -> Response {
     let (mime, raw, packed, etag) = match req.uri().path() {
         "/" => asset_file!("text/html; charset=utf-8", "web", "index.html"),
         "/icon.svg" => asset_file!("image/svg+xml", "web", "icon.svg"),
+        "/camp.webp" => asset_file!("image/webp", "web", "camp.webp"),
+        "/master.webp" => asset_file!("image/webp", "web", "master.webp"),
+        "/caves.webp" => asset_file!("image/webp", "web", "caves.webp"),
         "/panel.css" => asset_file!("text/css; charset=utf-8", "web", "panel.css"),
         "/boot.js" => asset_file!("text/javascript; charset=utf-8", "web", "boot.js"),
         "/panel.js" => asset_file!("text/javascript; charset=utf-8", "dist", "panel.js"),
@@ -156,7 +177,14 @@ async fn asset(req: Request) -> Response {
     let headers = response.headers_mut();
     headers.insert(header::ETAG, etag.parse().unwrap());
     headers.insert(header::VARY, "Accept-Encoding".parse().unwrap());
-    headers.insert(header::CACHE_CONTROL, "private, no-cache".parse().unwrap());
+    // The three scenery assets contain no room data. Reuse them across
+    // redraws. The app shell, WASM and scripts still revalidate on reload.
+    let policy = if mime == "image/webp" {
+        "private, max-age=86400"
+    } else {
+        "private, no-cache"
+    };
+    headers.insert(header::CACHE_CONTROL, policy.parse().unwrap());
     if gzip {
         headers.insert(header::CONTENT_ENCODING, "gzip".parse().unwrap());
     }

@@ -40,7 +40,8 @@ pub(crate) struct Page {
     unavailable: bool,
     drawer: bool,
     status: Status,
-    samples: Vec<[f64; 3]>,
+    cpu_samples: Vec<f64>,
+    pss_samples: Vec<f64>,
     modal: String,
     action: String,
     selection: String,
@@ -58,10 +59,14 @@ pub(crate) struct Page {
     option_search: String,
     option_group: String,
     option_page: usize,
+    configured_only: bool,
     mod_search: String,
     mod_filter: usize,
     mod_page: usize,
     mod_compact: bool,
+    mod_order: u8,
+    quality_tab: usize,
+    log_filter: usize,
     mod_id: String,
     mod_name: String,
     mod_body: String,
@@ -112,7 +117,7 @@ impl Page {
             self.mod_filter = 0;
             self.mod_page = 0;
             self.status = Status::stopped(new);
-            self.samples.clear();
+            self.clear_samples();
         }
         self.room = r;
         self.world = 0;
@@ -136,6 +141,7 @@ impl Page {
         self.option_search.clear();
         self.option_group.clear();
         self.option_page = 0;
+        self.configured_only = false;
         self.mod_advanced = false;
         self.parameter = None;
         self.options_state.clear();
@@ -147,6 +153,10 @@ impl Page {
         self.preview = String::new();
         self.group.clear();
     }
+    fn clear_samples(&mut self) {
+        self.cpu_samples.clear();
+        self.pss_samples.clear();
+    }
     fn ingest(&mut self, mut v: Status) {
         if v.performance.is_none()
             && v.performance_revision != 0
@@ -156,6 +166,7 @@ impl Page {
             v.performance = self.status.performance.clone();
         }
         if !v.active
+            || !self.status.active
             || self.status.room != v.room
             || self.status.uptime > v.uptime
             || self
@@ -166,31 +177,55 @@ impl Page {
                 .ne(v.shards.iter().map(|sh| sh.pid))
         {
             self.sockets.clear();
+            self.clear_samples();
             self.checked_at = 0;
-        }
-        let mut sum = [0., 0., 0.];
-        for s in &v.shards {
-            sum[0] += s.cpu;
-            sum[1] += s.pss;
-            sum[2] = s.main.max(sum[2]);
         }
         if v.active {
             if !self.summary.active.contains(&v.room) {
                 self.summary.active.push(v.room)
             }
-            if !self.status.active {
-                self.samples.clear();
-            }
-            if sum[1] > 0. {
-                self.samples.push(sum);
-                if self.samples.len() > 40 {
-                    self.samples.remove(0);
-                }
-            }
+            let readings = Readings::from_status(&v);
+            record_sample(&mut self.cpu_samples, readings.main);
+            record_sample(&mut self.pss_samples, readings.pss);
         } else {
             self.summary.active.retain(|id| *id != v.room);
         }
         self.status = v
+    }
+}
+// Per-metric windows must break on gaps. In particular, during startup
+// process memory can be available before the first CPU interval.
+fn record_sample(series: &mut Vec<f64>, value: Option<f64>) {
+    if let Some(n) = value {
+        series.push(n);
+        if series.len() > 40 {
+            series.remove(0);
+        }
+    } else {
+        series.clear();
+    }
+}
+#[derive(Default)]
+struct Readings {
+    main: Option<f64>,
+    pss: Option<f64>,
+    total_cpu: f64,
+}
+impl Readings {
+    fn from_status(status: &Status) -> Self {
+        let mut result = Self::default();
+        if status.active {
+            for sh in status.shards.iter().filter(|sh| sh.pid != 0) {
+                result.total_cpu += sh.cpu;
+                if sh.pss > 0. {
+                    *result.pss.get_or_insert(0.) += sh.pss;
+                }
+                if sh.cpu_sampled || sh.main > 0. {
+                    result.main = Some(result.main.unwrap_or(0.).max(sh.main));
+                }
+            }
+        }
+        result
     }
 }
 thread_local! {static STATE:RefCell<Page>=RefCell::new(Page{route:"overview".into(),room:Room::new(0),..Default::default()});}
@@ -223,13 +258,48 @@ fn remember(k: &str, value: &str) {
 }
 fn freeze_fields(d: &Document) {
     if let Ok(all) =
-        d.query_selector_all("fieldset.frozen :is(input:not([data-input=mod_search]):not([data-input=shop_term]),select:not([data-input=shop_sort]),textarea,button:not(.tabs button):not([data-act=mod-filter]):not([data-act=mod-view]):not([data-act=mod-page]):not([data-act^=shop-]))")
+        d.query_selector_all("fieldset.frozen :is(input:not([data-input=mod_search]):not([data-input=shop_term]),select:not([data-input=shop_sort]):not([data-input=mod_order]),textarea,button:not(.tabs button):not([data-act=mod-filter]):not([data-act=mod-view]):not([data-act=mod-page]):not([data-act^=shop-]))")
     {
         for n in 0..all.length() {
             if let Some(el) = all.item(n).and_then(|v| v.dyn_into::<Element>().ok()) {
                 let _ = el.set_attribute("disabled", "");
             }
         }
+    }
+}
+fn focus_element(selector: &str) {
+    if let Ok(Some(el)) = doc().query_selector(selector) {
+        if let Some(e) = el.dyn_ref::<web_sys::HtmlElement>() {
+            let _ = e.focus();
+        }
+    }
+}
+
+fn cycle_controls(selector: &str, backward: bool) {
+    let d = doc();
+    let Ok(nodes) = d.query_selector_all(selector) else {
+        return;
+    };
+    let inputs: Vec<_> = (0..nodes.length())
+        .filter_map(|i| nodes.item(i)?.dyn_into::<web_sys::HtmlElement>().ok())
+        .filter(|el| el.offset_width() > 0 && el.offset_height() > 0)
+        .collect();
+    let len = inputs.len();
+    if len == 0 {
+        return;
+    }
+    let active = d.active_element();
+    let index = inputs
+        .iter()
+        .position(|el| Some(el.as_ref() as &Element) == active.as_ref());
+    let next = match index {
+        Some(i) if backward && i > 0 => i - 1,
+        Some(i) if !backward && i + 1 < len => i + 1,
+        _ if backward => len - 1,
+        _ => 0,
+    };
+    if index != Some(next) {
+        let _ = inputs[next].focus();
     }
 }
 fn draw() {
@@ -259,15 +329,26 @@ fn draw() {
     if let (Some(el), Some(at)) = (d.get_element_by_id("dialog-body"), old_scroll) {
         el.set_scroll_top(at)
     }
+    if state(|s| s.modal == "jump") {
+        focus_element("[data-input=jump]");
+        return;
+    }
+    let overlay = state(|s| !s.modal.is_empty());
     if let Some(f) = previous.filter(|n| {
         n.chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     }) {
-        if let Ok(Some(el)) = d.query_selector(&format!(r#"[data-input="{f}"]"#)) {
-            if let Some(e) = el.dyn_ref::<web_sys::HtmlElement>() {
-                let _ = e.focus();
-            }
-        }
+        let selector = if overlay { ".dialog " } else { "" };
+        focus_element(&format!(r#"{selector}[data-input="{f}"]"#));
+    }
+    if overlay
+        && !d
+            .active_element()
+            .is_some_and(|e| e.closest(".dialog").ok().flatten().is_some())
+    {
+        focus_element(".dialog-head button");
+    } else if state(|s| s.drawer) {
+        focus_element(".rail .nav.selected");
     }
 }
 fn toast(msg: impl Into<String>, bad: bool) {
@@ -833,6 +914,10 @@ fn listener(name: &str, handler: impl Fn(Event) + 'static) -> Web<()> {
 }
 #[wasm_bindgen(start)]
 pub fn start() -> Result<(), JsValue> {
+    if let Ok(Some(storage)) = win().local_storage() {
+        let compact = storage.get_item("campfire-mod-view").ok().flatten();
+        state(|s| s.mod_compact = compact.as_deref() == Some("list"));
+    }
     let hash = win().location().hash().unwrap_or_default();
     let key = if hash.len() > 1 {
         let _ = win()
@@ -876,10 +961,67 @@ pub fn start() -> Result<(), JsValue> {
             edit::click("shop-search", "1");
             return;
         }
-        if e.key() == "Escape" {
-            edit::click("close", "");
+        if e.is_composing() {
+            return;
         }
-        if e.key() == "Enter" && !state(|s| s.auth || s.loading) {
+        if (e.ctrl_key() || e.meta_key())
+            && e.key().eq_ignore_ascii_case("k")
+            && state(|s| s.auth && s.modal.is_empty() && !s.panel_switch && !s.busy)
+        {
+            e.prevent_default();
+            edit::click("jump", "");
+            return;
+        }
+        if e.key() == "Tab" && state(|s| !s.modal.is_empty() || s.drawer) {
+            let controls = if state(|s| !s.modal.is_empty()) {
+                ".dialog :is(input,select,textarea,button,a[href]):not(:disabled):not([tabindex='-1'])"
+            } else if doc()
+                .query_selector(".scrim")
+                .ok()
+                .flatten()
+                .is_some_and(|el| el.client_width() > 0)
+            {
+                ".rail button:not(:disabled)"
+            } else {
+                // A resize can turn the mobile drawer into a permanently visible sidebar.
+                return;
+            };
+            e.prevent_default();
+            cycle_controls(controls, e.shift_key());
+            return;
+        }
+        if state(|s| s.modal == "jump") {
+            if matches!(e.key().as_str(), "ArrowUp" | "ArrowDown") {
+                e.prevent_default();
+                cycle_controls(".jump-item", e.key() == "ArrowUp");
+                return;
+            }
+            if e.key() == "Enter"
+                && doc()
+                    .active_element()
+                    .is_some_and(|el| el.get_attribute("data-input").as_deref() == Some("jump"))
+            {
+                e.prevent_default();
+                if let Ok(Some(button)) = doc().query_selector(".jump-item") {
+                    if let Some(id) = button.get_attribute("data-id") {
+                        edit::click("go", &id)
+                    }
+                }
+                return;
+            }
+        }
+        if e.key() == "Escape" && state(|s| !s.modal.is_empty() || s.drawer) {
+            e.prevent_default();
+            edit::click("close", "");
+            return;
+        }
+        if e.key() == "Enter"
+            && !state(|s| s.auth || s.loading)
+            && doc()
+                .active_element()
+                .is_some_and(|el| el.get_attribute("data-input").as_deref() == Some("login"))
+        {
+            e.prevent_default();
             edit::click("login", "");
         }
         if (e.ctrl_key() || e.meta_key())

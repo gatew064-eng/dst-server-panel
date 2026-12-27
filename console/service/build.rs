@@ -9,6 +9,9 @@ fn build_assets() {
         "web/icon.svg",
         "web/boot.js",
         "web/panel.css",
+        "web/camp.webp",
+        "web/master.webp",
+        "web/caves.webp",
         "dist/panel.js",
         "dist/panel_bg.wasm",
     ] {

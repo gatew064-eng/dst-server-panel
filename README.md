@@ -1,39 +1,42 @@
-<p align="center">
-  <img src="docs/campfire.png" width="100%" alt="营火 Campfire · 饥荒联机版专用服务器管理面板">
-</p>
-
-<h3 align="center">营火 2.3　·　点起营火，等朋友们回来过冬。</h3>
+<h1 align="center">营火 · Campfire</h1>
 
 <p align="center">
-  一行命令部署到 Ubuntu，在浏览器里管理地面、洞穴、创意工坊和存档。<br>
-  Rust 面板，三种引擎选择。关掉电脑，朋友们也能继续冒险。
+  <strong>饥荒联机版专用服务器管理面板</strong><br>
+  一行命令部署到 Ubuntu。在电脑或手机上管理地面、洞穴、模组与存档。
 </p>
 
 <p align="center">
   <a href="#快速安装"><strong>快速安装</strong></a>　·　
   <a href="#第一次开服">开服指南</a>　·　
   <a href="docs/LOW_SPEC.md">双核主机指南</a>　·　
-  <a href="#联机与兼容性">联机兼容性</a>　·　
   <a href="#面板预览">面板预览</a>　·　
+  <a href="#更新与回退">已有面板升级</a>　·　
   <a href="https://github.com/gatew064-eng/dst-server-panel/releases/latest">下载正式版</a>
 </p>
 
-## 2.3　两个世界，留更多内存给冒险
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/night-24.webp">
+  <img src="docs/overview-24.webp" width="100%" alt="营火 2.4 运行概览。地面、洞穴、在线玩家、主线程和内存同屏显示，使用模拟数据。">
+</picture>
 
-**三个人在地面守家，一个人下洞探路。** 地面和洞穴各跑一份脚本，两个世界都要为大型模组腾出空间。2.3 修复了部分空闲内存无法再次利用的问题，让 JIT 在用到原生函数时才申请相应缓存。首页现在能直接对照升级前后的表现。
+<p align="center">
+  <sub>营火 2.4 · 演示房间「松林湖畔」 · 图中玩家与性能数据均为模拟</sub>
+</p>
 
-> **升级保留原来的引擎选择。** 已选营火版的房间下次启动使用 2.3.0。上游 StarveJIT 和官方原版房间均保留原来的运行方式。
+## 2.4　从湖畔营地到地下洞穴
 
-| 想做什么 | 在哪操作 |
+**朋友说游戏卡了，先打开「运行概览」。** 看看几个人在地面、几个人在洞穴，哪个世界的主线程最忙。往下滚动，就能对照两个世界的长帧和玩家延迟。没有读数的项目会留空，等下一次有效采样。
+
+| 你想做什么 | 在哪操作 |
 | --- | --- |
-| 试用新引擎 | 保存世界、备份并停服。打开「StarveJIT 引擎」，选择 **StarveJIT · 营火版**，保存并启动。首页显示「2 / 2 个分片已确认营火版 2.3.0 JIT」后，两个世界均已核对。 |
-| 同时优化 CPU 和内存 | 停服后打开「StarveJIT 引擎 → 套用 2 核 4G 预设」，再「保存并启动」。双世界预设会同时打开双核均衡、多模组省内存和自动分配。 |
-| 看升级前后差多少 | 保持游戏、模组、资源策略与地面洞穴人数分布一致。两边各累计 60 秒有效游玩样本后，打开「运行概览 → 运行质量 → 优化前后对比」。2.2 的 CPU、内存和延迟数据可沿用，长帧从 2.3 起重新统计。 |
-| 追踪一个长档 | 打开「运行概览 → 运行质量」。地面和洞穴分别显示长帧，四人时长和各季采样天数单独统计。关掉浏览器，服务器继续记录。 |
+| 检查两个世界 | 首页分别显示地面与洞穴的天数、季节、端口、启用模组数和引擎状态。点「引擎详情」查看加载回执。 |
+| 找到改过的模组参数 | 打开「模组管理 → 配置」，点「仅看已设置」。可同时筛选分组和关键词。模组排序只改变面板显示顺序。 |
+| 快速去某个页面 | 点击顶栏放大镜，或按 `Ctrl K` / `⌘ K`。输入「端口」「备份」或「mod」，再按回车。手机底栏可以直接切换常用页面。 |
+| 查看长期表现 | 在「运行质量」查看长帧、延迟、优化前后对比和各季采样。对照需要两组可比的有效游玩样本。[如何读懂数据](docs/LOW_SPEC.md) |
 
-**双世界已在 Ubuntu 24.04 的 2 核 4 GiB 本地虚拟机中运行。** 6 个模组、空服不暂停，约 20 秒的对照中，两个游戏进程合计 PSS 比 2.2 少了 9.13 MiB。四人在低频云主机上流畅玩满两个完整四季仍是目标，尚无全程实测。
+**面板 v2.4.0 沿用营火版引擎 v2.3.0 和上游 StarveJIT v1.2.12。** 从 2.3 更新时保留原来的引擎选择和房间设置，无需重新下载游戏。此版改进管理界面，未增加游戏性能实测。低频双核 4 GiB 云主机上的四人双世界长档仍需实际验证。
 
-[引擎改动与实测](docs/ENGINE.md)　·　[双核主机实用指南](docs/LOW_SPEC.md)　·　[查看已验证范围](docs/VALIDATION.md)　·　[更新与回退](#更新与回退)
+[查看登录页](docs/login-24.webp)　·　[手机预览](docs/mobile-24.webp)　·　[引擎实测](docs/ENGINE.md)　·　[更新记录](docs/UPDATES.md)
 
 ## 快速安装
 
@@ -45,10 +48,10 @@
 curl -fsSL https://github.com/gatew064-eng/dst-server-panel/releases/latest/download/install.sh | bash
 ```
 
-**镜像加速**　访问 GitHub 困难时，改用这条命令安装 v2.3.0。
+**镜像加速**　访问 GitHub 困难时，改用这条命令安装 v2.4.0。
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.3.0/install.sh | bash -s -- --mirror https://gh-proxy.com
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.4.0/install.sh | bash -s -- --mirror https://gh-proxy.com
 ```
 
 两条命令任选其一。加速版通过 jsDelivr 获取脚本，优先从 gh-proxy.com 下载运行包。安装器会核对文件大小和 SHA-256。只使用你信任的脚本来源。
@@ -60,7 +63,7 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.3.0/inst
 | 步骤 | 操作 |
 | --- | --- |
 | **01　登录面板** | 安装结束后，终端会显示 HTTPS 地址、证书指纹和管理员密钥。建议只向自己的公网 IP 放行 TCP `17371`。打开地址，核对自签名证书指纹后登录。 |
-| **02　安装专服** | 打开「更新中心 → 饥荒联机版专用服务器」，点击「一键安装」。SteamCMD 默认使用多源加速，线路不稳定可选择「兼容模式」。建议为游戏、模组和备份预留至少 10 GiB 磁盘空间。 |
+| **02　安装专服** | 进入「更新中心 → 饥荒联机版专用服务器」，点击「一键安装」。SteamCMD 默认使用多源加速，线路不稳定可选择「兼容模式」。建议为游戏、模组和备份预留至少 10 GiB 磁盘空间。 |
 | **03　开放房间** | 在「房间设置 → 网络与权限」填入 [Klei 服务器令牌](https://accounts.klei.com/account/game/servers?game=DontStarveTogether)，关闭「离线模式」。公开房间还需关闭「仅局域网」。按实际设置放行游戏 UDP 端口，首个房间默认地面 `11015`、洞穴 `11016`。 |
 | **04　启动世界** | 在「StarveJIT 引擎」确认已选择 StarveJIT 并保存，回到「运行概览」点击「启动房间」。朋友在游戏内加入房间，管理员密钥只留给服主。 |
 
@@ -70,7 +73,7 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.3.0/inst
 
 | 常见情况 | 建议操作 |
 | --- | --- |
-| 下载专服慢 | 在「更新中心」选「多源加速」。下载、校验和写盘各有进度，观察「下载专服」阶段的速率。[查看下载设置](docs/steam-download.png) |
+| 下载专服慢 | 在「更新中心」选「多源加速」。下载、校验和写盘各有进度，观察「下载专服」阶段的速率。[查看下载设置](docs/updates-24.webp) |
 | 浏览器提示不安全 | 默认是自签名证书。公网 IPv4 或域名可运行 `sudo campfire https` 申请受信证书。先阅读[证书条件](docs/CONNECT.md)。 |
 | 关闭远程终端后打不开 | 运行 `sudo campfire doctor` 检查服务、监听端口和本机 HTTPS。若服务已停止或未自启，可运行 `sudo campfire repair`。 |
 
@@ -88,47 +91,55 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.3.0/inst
 
 | 环境 | 当前验证范围 |
 | --- | --- |
+| 面板 2.4.0 | 离线构建并检查 Ubuntu x86-64 程序，浏览器使用模拟数据验证桌面与手机界面、只读权限和草稿保护。 |
 | 营火 2.3.0 | 本地 Ubuntu 24.04，2 核 4 GiB。官方专服 768999 离线双世界、六个模组，分别检查实际加载库、JIT 回执、读档与保存。详见[测量记录](docs/ENGINE.md)。 |
 | Ubuntu 24.04.3 LTS · x86-64 | 1.x 曾在本地 2 核、4 GiB 虚拟机完成专服安装、面板升级、离线双世界启动、引擎加载、读档和保存。 |
 | Ubuntu 22.04 LTS · x86-64 | 按系统依赖判断可用，本次未上机验证。新部署建议选 24.04 LTS。 |
 | 公网多人联机 | 原版客户端加入、玩家往返洞穴、断线重连及四人长期游玩尚未在这套环境实测。 |
 
-[查看验证记录](docs/VALIDATION.md)　·　[查看引擎实机截图](docs/engine.png)
+[查看验证记录](docs/VALIDATION.md)　·　[查看早期版本的引擎实机截图](docs/engine.png)
 
 ## 面板预览
 
-**地面与洞穴，一屏看清。** 分别查看两个世界的主线程占用、内存、游戏天数和引擎状态。下图是 v1.4.1 离线空房的实机画面，资源数字仅代表截图当时的状态。
+以下为 v2.4.0 网页在浏览器中的截图。演示房间、玩家、模组参数和监控数据用于展示界面。实际可用的模组选项以工坊条目和服务器解析结果为准。
 
-![营火运行概览，地面和洞穴均已加载 StarveJIT](docs/running.png)
+<p align="center">
+  <a href="docs/night-24.webp"><img width="75%" src="docs/night-24.webp" alt="深色主题的桌面概览"></a>
+  <a href="docs/mobile-24.webp"><img width="21.25%" src="docs/mobile-24.webp" alt="手机概览和底部导航"></a>
+</p>
+
+### 模组管理
+
+按启用状态、待处理项目、名称或工坊文件大小整理清单。尝试更改参数时，先应用到草稿，检查后保存。文件大小和游戏运行时的内存占用是不同的指标。
+
+![我的模组和双世界启用状态](docs/mods-24.webp)
 
 <details>
-<summary><strong>创意工坊</strong>　搜索、下载和配置模组</summary>
+<summary><strong>查看大型模组配置</strong>　按关键词、分组和已设置的参数筛选</summary>
 
-按名称、编号或链接搜索，添加后可按分片启用，开服前同步。模组的动态选项由隔离的 Lua 进程读取，依赖游戏环境的复杂选项可能需要手动配置。请只启用可信模组。
+![只查看已有自定义值的模组选项](docs/options-24.webp)
 
-![在创意工坊搜索和添加模组](docs/workshop.png)
-
-[已安装模组](docs/library.png) · [动态参数](docs/dynamic.png) · [列表参数](docs/lists.png) · [手机界面](docs/workshop-phone.png)
+仅展示能识别的配置项。依赖游戏环境的选项可能需要手动配置。[了解动态选项和高级编辑](docs/OPERATIONS.md)
 
 </details>
 
 <details>
-<summary><strong>房间与备份</strong>　管理多个世界，给朋友分配权限</summary>
+<summary><strong>查看完整首页</strong>　长帧、在线玩家延迟与长期趋势</summary>
 
-可以创建、复制或导入房间，独立设置地面与洞穴，备份和恢复世界。需要朋友协助管理时，可以给成员分配指定房间的只读或运维密钥。
-
-[登录界面](docs/login.png) · [面板使用手册](docs/OPERATIONS.md)
+![运行质量与历史趋势示例，全部为模拟数据](docs/performance-24.webp)
 
 </details>
+
+[登录](docs/login-24.webp) · [世界设置](docs/world-24.webp) · [引擎选择](docs/engine-24.webp) · [更新中心](docs/updates-24.webp) · [操作手册](docs/OPERATIONS.md)
 
 ## 更新与回退
 
-**v1.4.0 及以上托管版**　保存世界并停止所有房间，在「更新中心 → 营火管理面板」点击「一键更新」。网页会自动重连。如果新版无法通过原密钥登录、房间读取和版本检查，服务会自动回退。成功后也可以在同一位置恢复上个面板版本。
+**v1.4.0 及以上托管版**　保存世界、停止所有房间并备份，等维护任务结束后，在「更新中心 → 营火管理面板」点击「一键更新」。网页会自动重连。如果新版无法通过原密钥登录、房间读取和版本检查，服务会自动回退。成功后也可以在同一位置恢复上个面板版本。
 
-**需要新版终端工具或旧面板无法访问 GitHub**　网页更新仅替换程序。要一并安装 v2.3.0 的证书、诊断和服务管理工具，先保存、备份并停止全部房间，等待下载结束或取消任务，再在已托管的服务器上执行下面一条命令。
+**需要新版终端工具或旧面板无法访问 GitHub**　网页更新仅替换程序。要一并安装 v2.4.0 的证书、诊断和服务管理工具，先保存世界、停止全部房间并备份，等待下载结束或取消任务，再在已托管的服务器上执行下面一条命令。
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.3.0/install.sh | bash -s -- --mirror https://gh-proxy.com --upgrade
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.4.0/install.sh | bash -s -- --mirror https://gh-proxy.com --upgrade
 ```
 
 使用原地址和密钥登录。手动运行 `./start.sh` 的用户请先阅读[迁移说明](docs/CONNECT.md)。

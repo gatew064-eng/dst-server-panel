@@ -61,7 +61,7 @@ fn comparison(p: &Performance) -> Markup {
     html! {
         div.perf-compare{
             div.perf-title{
-                h3{"优化前后对比"}
+                h3{(icon("chart")) "优化前后对比"}
                 @if p.current.is_some(){small{"地面 "(p.distribution[0])" 人 · 洞穴 "(p.distribution[1])" 人"}}
             }
             @if let Some(stage)=&p.current{
@@ -126,20 +126,24 @@ fn trends(p: &Performance) -> Markup {
     html! {
         div.perf-trends{
             div.perf-title{
-                h3{"长期趋势"}
+                h3{(icon("calendar")) "长期趋势"}
                 @if let (Some(a),Some(b))=(p.series.first(),p.series.last()){small{"第 "(a.first)"–"(b.last)" 天 · "(p.days)" 个采样日"}}
             }
             div.perf-goal{
-                strong{"四人双世界 "(duration(p.four.seconds))} " · "(p.four_days)" 天有样本"
+                div.row.between{
+                    strong{"四人双世界 · "(duration(p.four.seconds))}
+                    small{(p.four_days)" 天有样本"}
+                }
                 @if p.four.seconds>0{
-                    p{
-                        @if p.season_days.iter().any(|n|*n>0){
-                            "秋 "(p.season_days[0])" · 冬 "(p.season_days[1])" · 春 "(p.season_days[2])" · 夏 "(p.season_days[3])" 天"
-                            br;
+                    @if p.season_days.iter().any(|n|*n>0){
+                        div.season-grid{
+                            @for (name,days) in ["秋季","冬季","春季","夏季"].iter().zip(p.season_days){
+                                span title="当天有四人样本即计入一天"{i{}(name) strong{(days)}" 天"}
+                            }
                         }
-                        "四人均值　主线程 "(number(Some(p.four.main),"%"))" · PSS "(number(Some(p.four.pss)," MiB"))br;
-                        "每千步长帧 "(number(p.four.long_rate()," 次"))" · 玩家延迟 "(number(p.four.ping_ms," ms"))
                     }
+                    p{"四人均值 · 主线程 "(number(Some(p.four.main),"%"))" · PSS "(number(Some(p.four.pss)," MiB")) br;
+                    "每千步长帧 "(number(p.four.long_rate()," 次"))" · 玩家延迟 "(number(p.four.ping_ms," ms"))}
                 }
             }
             @if p.days==0 {
@@ -166,7 +170,7 @@ fn window(st: &Status, i: usize) -> Markup {
     let frames = shard.and_then(|s| s.frames);
     html! {
         div.perf-window{
-            span{(world(i))"长帧"}
+            span{(icon(if i==0{"tree"}else{"cave"})) (world(i))"长帧"}
             @if let Some(f)=frames{
                 strong{(f.long) small{" / "(f.total)" 步"}}
                 small{(format!("最近 {:.1} 秒 · 严重 {} 次 · 最长 {} ms",f.span_ms as f64/1000.,f.severe,f.peak_ms))}
@@ -187,7 +191,7 @@ pub(super) fn card(s: &Page) -> Markup {
         article.panel.perf-panel{
             div.perf-heading{
                 div.perf-title{
-                    h2{"运行质量"}
+                    h2{(icon("pulse")) "运行质量"}
                     small{(if st.active {st.placement.as_str()}else if p.days>0{"上次运行记录"}else{"等待开服"})}
                 }
                 @if !p.note.is_empty() && st.active{small{(&p.note)}}
@@ -199,7 +203,7 @@ pub(super) fn card(s: &Page) -> Markup {
                         (window(st,0))
                         @if s.room.caves{(window(st,1))}
                         div.perf-pings{
-                            span{"玩家延迟"}
+                            span{(icon("users")) "玩家延迟"}
                             @if roster.is_empty(){small{"等待玩家加入"}}@else{
                                 div.perf-people{
                                     @for user in roster{
@@ -213,8 +217,9 @@ pub(super) fn card(s: &Page) -> Markup {
                         }
                     }
                 }
-                div.perf-results{(comparison(p))(trends(p))}
-                p.perf-legend{"模拟更新间隔 ≥ 50 ms 记作长帧，≥ 100 ms 计入严重长帧。2.3 起只统计通过时钟校验的窗口，旧版长帧不参与比较。延迟来自游戏玩家表。横线表示缺少读数。趋势按游戏日分组，含不同人数与策略。"}
+                div.quality-nav{(tabset("quality",&["优化前后对比","长期趋势"],s.quality_tab))}
+                div.perf-results data-tab=(s.quality_tab){(comparison(p))(trends(p))}
+                p.perf-legend{(icon("info")) span{"模拟间隔 ≥ 50 ms 计长帧，≥ 100 ms 计严重长帧。仅统计 2.3 起通过时钟校验的窗口。延迟取自玩家表。横线表示缺少读数。趋势按游戏日汇总所有人数与策略。"}}
             }@else{
                 p.perf-empty{"开服后在这里查看长帧、玩家延迟、优化前后对比和长期趋势。保留原策略先采集一分钟有效样本，可在切换策略后比较。"}
             }

@@ -17,7 +17,17 @@
 
 v1.4.1 起，面板优先通过 GitHub 正式版 API 查询版本和校验信息。无法取得元数据且未启用 `direct` 时，面板会依次尝试仓库的 GitHub Raw 地址和 jsDelivr 缓存，只解析 `install.sh` 中的版本、文件长度与摘要记录，不执行脚本。公共或自定义加速地址只传输运行包，校验失败会丢弃文件并尝试下一条线路。所有线路均失败时保留正在运行的版本。
 
-v1.4.0 的网页更新需要直连 GitHub。云主机无法直连时，先保存世界、备份并停止全部房间，运行 `sudo campfire stop`，再按[镜像安装说明](CONNECT.md)部署。网页更新保留原来的终端管理命令，旧版用户可在 `/etc/campfire/mirror` 设置优先线路。
+v1.4.0 的网页更新需要直连 GitHub。云主机无法直连时，先保存世界、停止全部房间并备份，运行 `sudo campfire stop`，再按[镜像安装说明](CONNECT.md)部署。网页更新保留原来的终端管理命令，旧版用户可在 `/etc/campfire/mirror` 设置优先线路。
+
+### 从 2.3 更新到 2.4
+
+1. 保存配置草稿和世界，停止全部房间。可在「备份与恢复」为各房间创建备份。等其他维护任务结束。
+2. 打开「更新中心 → 营火管理面板」，检查到 v2.4.0 后点击「一键更新」。保留当前网页，等待面板重连。
+3. 登录后检查侧栏底部的面板版本。面板为 **v2.4.0**，营火版脚本引擎仍为 **v2.3.0**。不必切换引擎、重新安装专服或重新下载模组。
+
+此次升级没有改变房间、存档、模组和采样历史格式。主题、侧栏和模组视图偏好保存在当前浏览器。若需退回 2.3，停服后在同一张面板卡片点击「恢复 v2.3.0」。恢复按钮仅在存在可用的上版程序时显示。
+
+[新版更新中心](updates-24.webp) · [操作手册](OPERATIONS.md)
 
 ### 更新到 2.3
 
@@ -50,7 +60,7 @@ v1.4.0 的网页更新需要直连 GitHub。云主机无法直连时，先保存
 面板内更新会获得 SteamCMD 下载模式和证书热加载功能。要安装新的系统命令和 systemd 服务配置，请先保存并停止所有房间，确认没有下载或其他维护任务后，在托管版服务器执行以下命令。它也适用于直接从 v1.4.1 升级。
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.3.0/install.sh | bash -s -- --mirror https://gh-proxy.com --upgrade
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.4.0/install.sh | bash -s -- --mirror https://gh-proxy.com --upgrade
 ```
 
 成功后运行 `sudo campfire doctor`。公网证书由服务器管理员按[部署说明](CONNECT.md)申请，面板不会自动开放端口或代为同意证书服务条款。

@@ -30,6 +30,8 @@ install -m 755 target/x86_64-unknown-linux-musl/release/dst-console ../bin/dst-c
 
 ## 项目结构
 
+`web/src/views/navigation.rs` 管理桌面侧栏、手机导航和快速搜索。`web/` 中的三张 WebP 插画、样式及 `dist/` 中的前端程序在构建时嵌入服务。更换插画时同步更新缓存验证信息，构建前端和打包服务后再发布。界面偏好保存在本机浏览器，服务端不增加主题配置。
+
 浏览器请求 `/api/state?focus=<房间编号>` 获取授权范围内的房间索引和一份完整草稿，`/api/status/<编号>?view=live` 省略分片日志。2.1 的浏览器还会传递已缓存的 `seen=<performance_revision>`，同一房间版本未变时省略性能摘要。不带查询参数的接口保留完整响应。联机检查使用 `/api/sockets/<编号>`，只检查面板自行启动的进程。
 
 `service/src/resources.rs` 实现分片启动参数、精简运行数据和 UDP 绑定核对。`service/src/placement.rs` 负责按负载或固定分配两个主线程及恢复原设置。`service/src/telemetry.rs` 按完整批次读取游戏控制台统计，`history.rs` 汇总有界历史，`web/src/views/performance.rs` 在首页渲染结果。`service/build.rs` 在构建时生成静态资源的 gzip 副本和内容校验标识。
@@ -57,7 +59,7 @@ install -m 755 target/x86_64-unknown-linux-musl/release/dst-console ../bin/dst-c
 运行时的 HTTPS 请求调用系统 curl。SteamCMD 还需要 Ubuntu 的 32 位运行库。应用不调用系统包管理器。运行 `./start.sh --prepare` 或运行云端安装脚本时，终端会按需调用 sudo 安装依赖。
 
 - 上游版位于 `../engines/StarveJIT-1.2.12`，原始加载器和原始虚拟机保持不变。营火版位于 [Campfire-2.3.0](../engines/Campfire-2.3.0/README.md)，共用加载器的原始字节。三份二进制均用 `include_bytes!` 嵌入。
-- 营火版 2.3 起使用工作区版本确定嵌入路径、安装目录和历史对照标签。当前运行库与上游加载器的文件长度和摘要在 `service/src/catalog.rs` 固定。升级时同时替换对应引擎目录并复核两份摘要。
+- 从面板 2.4 起，工作区版本只表示面板版本。`domain/src/model.rs` 中的 `campfire_vm_version!()` 和 `CAMPFIRE_VM_VERSION` 统一指定引擎的嵌入路径、安装目录和历史对照标签。当前运行库与上游加载器的文件长度和摘要在 `service/src/catalog.rs` 固定。升级时同时替换对应引擎目录并复核两份摘要。
 - 2.3 通过世界调度器调用虚拟机原生计时函数。每个世界各有一份计数器，只在面板打开采样窗时累积。JIT 预算重置次数不参与计算。原版及上游版继续使用游戏控制台，过滤停滞时钟。历史读数单独保留，旧长帧不并入新口径。
 - 营火版在独立路径校验和启动。`engine=starvejit` 配合 `campfire_vm=true` 才能启用。缺失此标志的旧房间继续使用原来的引擎。营火版额外核对两份运行库在分片的 `/proc/PID/maps` 中的可执行映射、文件路径和 inode。校验失败时不计入版本对比。
 - 更换内嵌版本时先核对上游发布文件、两个库的实际摘要与对应平台的构建清单。同步调整 `catalog.rs`、`install.rs`、`model.rs` 和来源说明，再重编面板与服务。检查上游的回执格式是否仍然成立。不要放宽到仅检查 `version.txt`。

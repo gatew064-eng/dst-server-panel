@@ -53,6 +53,7 @@ fn field(s: &mut Page, k: &str, v: String, b: bool) -> bool {
             s.option_search.clear();
             s.option_page = 0;
             s.option_group.clear();
+            s.configured_only = false;
             s.options.clear();
             s.options_state.clear();
             changed = false
@@ -254,6 +255,16 @@ pub fn input(e: Event) {
         return;
     };
     if let Some(n) = el.dyn_ref::<HtmlInputElement>() {
+        if key == "jump" {
+            if let Some(out) = doc().get_element_by_id("jump-results") {
+                out.set_inner_html(&state(|s| {
+                    s.text = n.value();
+                    views::navigation::matches(s).into_string()
+                }));
+                out.set_scroll_top(0);
+            }
+            return;
+        }
         if key == "option_search" || key == "mod_search" {
             let options = key == "option_search";
             state(|s| {
@@ -272,7 +283,30 @@ pub fn input(e: Event) {
             assign(key, n.value(), false)
         }
     } else if let Some(n) = el.dyn_ref::<web_sys::HtmlTextAreaElement>() {
-        assign(key, n.value(), false)
+        if let Some(index) = key
+            .strip_prefix("listvalue-")
+            .and_then(|x| x.parse::<usize>().ok())
+        {
+            let text = n.value();
+            let configured = state(|s| {
+                s.options
+                    .get(index)
+                    .and_then(|o| o.list_defaults.as_ref())
+                    .is_none_or(|default| {
+                        text.lines()
+                            .map(str::trim)
+                            .filter(|v| !v.is_empty())
+                            .ne(default.iter().map(String::as_str))
+                    })
+            });
+            if let Ok(Some(label)) = n.closest("label.field") {
+                let _ = label
+                    .set_attribute("data-configured", if configured { "true" } else { "false" });
+            }
+            assign(key, text, false)
+        } else {
+            assign(key, n.value(), false)
+        }
     }
 }
 pub fn change(e: Event) {
@@ -283,6 +317,25 @@ pub fn change(e: Event) {
         return;
     };
     if let Some(n) = el.dyn_ref::<web_sys::HtmlSelectElement>() {
+        if key.starts_with("option-") {
+            let custom = !n.value().is_empty();
+            assign(key, n.value(), false);
+            if !custom && state(|s| s.configured_only) {
+                views::replace_results(true);
+            } else if let Ok(Some(label)) = n.closest("label.field") {
+                let _ =
+                    label.set_attribute("data-configured", if custom { "true" } else { "false" });
+            }
+            return;
+        }
+        if key == "mod_order" {
+            state(|s| {
+                s.mod_order = n.value().parse::<u8>().unwrap_or(0).min(4);
+                s.mod_page = 0;
+            });
+            views::replace_results(false);
+            return;
+        }
         if key == "shop_sort" {
             assign(key, n.value(), false);
             click("shop-search", "1");
@@ -885,6 +938,29 @@ fn handle_submit() {
     }
 }
 pub fn click(act: &str, id: &str) {
+    if act == "appearance" || act == "fold" {
+        if let Some(root) = doc().document_element() {
+            let (prop, key, value) = if act == "appearance" {
+                (
+                    "data-theme",
+                    "campfire-appearance",
+                    if id == "dark" { "dark" } else { "light" },
+                )
+            } else {
+                let collapsed = root.get_attribute("data-rail").as_deref() == Some("compact");
+                (
+                    "data-rail",
+                    "campfire-sidebar",
+                    if collapsed { "full" } else { "compact" },
+                )
+            };
+            let _ = root.set_attribute(prop, value);
+            if let Ok(Some(storage)) = win().local_storage() {
+                let _ = storage.set_item(key, value);
+            }
+        }
+        return;
+    }
     if state(|s| s.busy) && act != "dismiss" {
         return;
     }
@@ -907,6 +983,14 @@ pub fn click(act: &str, id: &str) {
         return;
     }
     match act {
+        "jump" if state(|s| s.auth && s.modal.is_empty()) => {
+            state(|s| {
+                s.drawer = false;
+                s.clear_dialog();
+                s.modal = "jump".into();
+            });
+            draw();
+        }
         "login" => login(state(|s| s.text.clone())),
         "logout" => {
             login_reset();
@@ -919,11 +1003,15 @@ pub fn click(act: &str, id: &str) {
             }
         }
         "close" => {
+            let jump = state(|s| s.modal == "jump");
             state(|s| {
                 s.clear_dialog();
                 s.drawer = false;
             });
-            draw()
+            draw();
+            if jump {
+                focus_element(".jump-toggle");
+            }
         }
         "drawer" => {
             state(|s| s.drawer = !s.drawer);
@@ -1027,6 +1115,14 @@ pub fn click(act: &str, id: &str) {
             });
             views::replace_results(options)
         }
+        "only-set" => {
+            state(|s| {
+                s.configured_only = !s.configured_only;
+                s.option_page = 0;
+            });
+            draw();
+            focus_element(".only-set");
+        }
         "mod-filter" => {
             state(|s| {
                 s.mod_filter = id.parse::<usize>().unwrap_or(0).min(3);
@@ -1036,6 +1132,34 @@ pub fn click(act: &str, id: &str) {
         }
         "mod-view" => {
             state(|s| s.mod_compact = id == "list");
+            if let Ok(Some(storage)) = win().local_storage() {
+                let _ = storage.set_item(
+                    "campfire-mod-view",
+                    if id == "list" { "list" } else { "grid" },
+                );
+            }
+            draw();
+        }
+        "quality" => {
+            let chosen = usize::from(id == "1");
+            state(|s| s.quality_tab = chosen);
+            if let Ok(Some(t)) = doc().query_selector(".perf-results") {
+                let _ = t.set_attribute("data-tab", &chosen.to_string());
+                for idx in 0..2 {
+                    if let Ok(Some(b)) =
+                        doc().query_selector(&format!(r#".quality-nav [data-id="{idx}"]"#))
+                    {
+                        b.set_class_name(if idx == chosen { "chosen" } else { "" });
+                        let _ = b.set_attribute(
+                            "aria-pressed",
+                            if idx == chosen { "true" } else { "false" },
+                        );
+                    }
+                }
+            }
+        }
+        "log-filter" => {
+            state(|s| s.log_filter = id.parse::<usize>().unwrap_or(0).min(2));
             draw();
         }
         "steam-profile"

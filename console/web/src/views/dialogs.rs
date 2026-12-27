@@ -7,7 +7,8 @@ pub(super) fn options(s: &Page, cfg: &std::collections::BTreeMap<String, Value>)
         .iter()
         .enumerate()
         .filter(|(_, opt)| {
-            (s.option_group.is_empty() || opt.group == s.option_group)
+            (!s.configured_only || cfg.contains_key(&opt.key))
+                && (s.option_group.is_empty() || opt.group == s.option_group)
                 && (query.is_empty()
                     || format!("{} {} {} {}", opt.title, opt.key, opt.group, opt.help)
                         .to_lowercase()
@@ -21,7 +22,7 @@ pub(super) fn options(s: &Page, cfg: &std::collections::BTreeMap<String, Value>)
             @for &(i,opt) in matches.iter().skip(page*BATCH).take(BATCH){
                 @let current=cfg.get(&opt.key);
                 @let custom=current.is_some()&&!opt.choices.iter().any(|(_,v)|Some(v)==current);
-                label.field{
+                label.field data-configured=(current.is_some()){
                     @if !opt.group.is_empty(){small.option-group{(&opt.group)}}
                     span title=(&opt.key){(&opt.title)}
                     @if let Some(defaults)=&opt.list_defaults{
@@ -44,7 +45,7 @@ pub(super) fn options(s: &Page, cfg: &std::collections::BTreeMap<String, Value>)
                 }
             }
         }
-        @if matches.is_empty(){p.helper id="option-empty"{"未找到匹配的配置项。"}}
+        @if matches.is_empty(){p.helper id="option-empty"{(if s.configured_only{"当前范围内没有单独设置的选项。"}else{"未找到匹配的配置项。"})}}
     }
 }
 fn confirm(key: &str) -> (&'static str, &'static str, &'static str) {
@@ -123,7 +124,7 @@ pub fn dialog(s: &Page) -> Markup {
     let wide = matches!(mode, "lua-mod" | "lua-world" | "preview") || mode == "mod";
     html! {
         div.overlay{
-            section class=(if wide{"dialog large"}else{"dialog"}) role="dialog" aria-modal="true" aria-label=(caption){
+            section class=(if wide{"dialog large"}else{"dialog"}) data-modal=(mode) role="dialog" aria-modal="true" aria-label=(caption){
                 div.dialog-head{h2{(caption)} (tool("close","","x","关闭弹窗"))}
                 div.dialog-body id="dialog-body"{
                     @if !desc.is_empty(){p.desc{(desc)}}
@@ -192,6 +193,9 @@ pub fn dialog(s: &Page) -> Markup {
                                                 }
                                             }
                                         }@else{small{(s.options.len())" 个选项"}}
+                                        button.only-set type="button" data-act="only-set" aria-pressed=(s.configured_only) title="仅显示已有自定义值的已识别选项"{
+                                            (icon(if s.configured_only{"check"}else{"tune"}))"仅看已设置"
+                                        }
                                     }
                                 }
                                 div id="option-results"{(options(s,&cfg))}

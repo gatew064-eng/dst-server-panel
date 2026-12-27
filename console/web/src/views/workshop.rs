@@ -102,7 +102,7 @@ fn tile(s: &Page, m: &Mod) -> Markup {
         article class=(format!("panel mod-tile {}",if active{"on"}else{"off"})){
             div.mod-info{
                 a class=(format!("mod-cover tint-{tint}")) href=(&url) target="_blank" rel="noopener noreferrer" title="在 Steam 创意工坊中查看" aria-label=(format!("打开 {label} 的工坊页面")){
-                    span{(icon("mods"))}
+                    span.cover-letter aria-hidden="true"{(label.chars().find(|c|c.is_alphanumeric()).unwrap_or('M').to_uppercase().to_string())}
                     @if steam_preview(preview){
                         img src=(format!("{preview}?imw=180&imh=180&ima=fit&impolicy=Letterbox")) alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer";
                     }
@@ -110,7 +110,10 @@ fn tile(s: &Page, m: &Mod) -> Markup {
                 div.mod-caption{
                     h3 title=(if remote.is_empty(){label}else{remote}){(label)}
                     a href=(&url) target="_blank" rel="noopener noreferrer" title="查看工坊条目"{(&m.id) (icon("out"))}
-                    p title=(info.map_or_else(String::new,|v|format!("工坊更新于 {} · {}",clock(v.updated),if v.clients{"客户端需要安装"}else{"参见工坊说明"}))){
+                    p title=(info.map_or_else(String::new, |v| {
+                        let client = if v.clients{"客户端需要安装"}else{"参见工坊说明"};
+                        if v.updated > 0 {format!("工坊更新于 {} · {client}",clock(v.updated))} else {client.to_owned()}
+                    })){
                         @if !detail.is_empty(){(detail)}
                         @else if info.is_some_and(|v|v.missing){"条目不可用"}
                         @else if cfg.is_empty(){"使用默认参数"}@else{(cfg.len())" 项自定义参数"}
@@ -154,12 +157,39 @@ pub(super) fn tiles(s: &Page) -> Markup {
         _ => true,
     };
     let query = s.mod_search.trim().to_lowercase();
-    let found: Vec<_> = s
+    let mut found: Vec<_> = s
         .room
         .mods
         .iter()
         .filter(|m| filter(m) && (query.is_empty() || names(s, m).contains(&query)))
         .collect();
+    // Sort references for display only. The room's mod order and IDs remain
+    // stable when changing worlds, paging, editing or exporting the draft.
+    match s.mod_order {
+        1 => found.sort_by_key(|m| !status(s, m).2),
+        2 => found.sort_by_key(|m| !enabled(s, m)),
+        3 => found.sort_by_key(|m| {
+            std::cmp::Reverse(
+                s.summary
+                    .maintenance
+                    .library
+                    .get(&m.id)
+                    .map_or(0, |v| v.bytes),
+            )
+        }),
+        4 => found.sort_by_cached_key(|m| {
+            if m.name.is_empty() {
+                s.summary
+                    .maintenance
+                    .library
+                    .get(&m.id)
+                    .map_or_else(|| m.id.clone(), |v| v.title.to_lowercase())
+            } else {
+                m.name.to_lowercase()
+            }
+        }),
+        _ => {}
+    }
     let page = s.mod_page.min(found.len().saturating_sub(1) / BATCH);
     html! {
         (pager("mod-page",page,found.len()))
@@ -188,7 +218,7 @@ fn collection(s: &Page) -> Markup {
             @if s.summary.lab{div.mod-notice{(icon("info"))span{"离线镜像支持五个本地模组。查询工坊资料只读取公开信息，其他模组可导出至 Ubuntu 开服。"}}}
             @if !r.same_mods&&r.caves{(tabset("shard",&["地面","洞穴"],s.world))}
             div.mod-actions{
-                h2{"启用清单" small{(active)" / "(n)" 已启用"}}
+                h2{"模组清单" small{(active)" / "(n)" 已启用"}}
                 div.row{
                     @if s.owner()&&n>0{
                         (button("maintain","details","refresh",if have_meta{"刷新资料"}else{"获取工坊资料"},"small",busy))
@@ -209,6 +239,11 @@ fn collection(s: &Page) -> Markup {
                     div.mod-filters{
                         @for (index,(text,count)) in [("全部",n),("已启用",active),("已停用",n-active),("待处理",due)].into_iter().enumerate(){
                             button type="button" data-act="mod-filter" data-id=(index) aria-pressed=(s.mod_filter==index) {(text)small{(count)}}
+                        }
+                    }
+                    select.mod-order data-input="mod_order" aria-label="模组排序" title="只改变面板显示顺序"{
+                        @for (k,name) in ["原始顺序","待处理优先","启用优先","文件从大到小","按名称排序"].iter().enumerate() {
+                            option value=(k) selected[s.mod_order as usize==k]{(name)}
                         }
                     }
                     div.mod-layout{
@@ -296,7 +331,7 @@ fn result(s: &Page, hit: &WorkshopHit) -> Markup {
         article.panel.shop-tile data-shop-id=(id){
             div.mod-info{
                 a class=(format!("mod-cover tint-{icon_id}")) href=(&url) target="_blank" rel="noopener noreferrer" aria-label=(format!("查看 {} 的工坊页面",info.title)){
-                    span{(icon("mods"))}
+                    span.cover-letter aria-hidden="true"{(info.title.chars().find(|c|c.is_alphanumeric()).unwrap_or('M').to_uppercase().to_string())}
                     @if steam_preview(&info.preview){img src=(format!("{}?imw=180&imh=180&ima=fit&impolicy=Letterbox",info.preview)) loading="lazy" decoding="async" alt="" referrerpolicy="no-referrer";}
                 }
                 div.mod-caption{

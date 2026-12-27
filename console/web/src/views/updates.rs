@@ -11,13 +11,13 @@ fn item(
     detail: Markup,
 ) -> Markup {
     html! {
-        section.up-item{
+        section.up-item data-component=(icon_name){
             div.up-line{
-                span class=(format!("up-icon {icon_name}")){(icon(icon_name))}
+                span class=(format!("up-icon {icon_name}")){@if icon_name=="download"{img src="/icon.svg" alt="" width="42" height="42";}@else{(icon(icon_name))}}
                 div.up-label{div.row{h2{(heading)}(state)}p{(sub)}}
-                div.up-actions{(buttons)}
             }
-            (detail)
+            div.up-detail{(detail)}
+            div.up-actions{(buttons)}
         }
     }
 }
@@ -102,7 +102,7 @@ pub(super) fn center(s: &Page) -> Markup {
             (hint("有房间正在运行，可以检查面板版本。更新前请先保存世界并停止所有房间。",false))
         }
         @if !s.summary.ready&&(lab||recover){(hint(&s.summary.availability,true))}
-        article.panel.up-panel{
+        article.up-panel{
             div.up-head{
                 div.row{(icon("machine")) strong{(if lab{"Ubuntu 虚拟机"}else{"Ubuntu · x86-64"})}}
                 span{(if lab{"本机离线".to_string()}else if j.disk_mib==0{"低优先级 · 串行下载".to_string()}else{format!("数据盘可用 {:.1} GiB",j.disk_mib as f64/1024.)})}
@@ -150,7 +150,7 @@ pub(super) fn center(s: &Page) -> Markup {
                             }}
                         }@else if !cloud.notice.is_empty()||!cloud.previous.is_empty(){
                             div class=(if cloud.reverted{"up-result up-warning"}else{"up-result"}){
-                                div{p{(&cloud.notice)}}
+                                div{p{(if cloud.notice.is_empty(){"可恢复上个面板版本，世界进度保持不变。"}else{&cloud.notice})}}
                                 @if !cloud.previous.is_empty(){
                                     (button("maintain","panel-rollback","backup",&format!("恢复 v{}",&cloud.previous),"small",frozen||s.dirty))
                                 }

@@ -17,7 +17,7 @@ install -m 0644 README.md LICENSE THIRD_PARTY.md "$tmp/$dir/"
 install -m 0755 deploy/{campfire,setup.sh,network.sh} "$tmp/$dir/deploy/"
 install -m 0644 deploy/campfire.service "$tmp/$dir/deploy/"
 install -m 0644 licenses/*.txt "$tmp/$dir/licenses/"
-install -m 0644 docs/*.{md,json,png} "$tmp/$dir/docs/"
+install -m 0644 docs/*.{md,json,png,webp} "$tmp/$dir/docs/"
 (cd "$tmp/$dir" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum >SHA256SUMS)
 tar -C "$tmp" --format=ustar --owner=0 --group=0 --numeric-owner --sort=name -czf "out/$file" "$dir"
 (cd out && sha256sum "$file" >"$file.sha256")
