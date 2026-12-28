@@ -72,7 +72,11 @@ fn engine(s: &Page) -> Markup {
     let p = s.summary.package_for(&s.room);
     let current = s.room.engine;
     let campfire = s.room.uses_campfire();
-    let chosen = if campfire {
+    let chosen = if s.room.campfire_build() == Some(CampfireBuild::Memory) {
+        "campfire-memory"
+    } else if campfire && s.room.campfire_preview {
+        "campfire-preview"
+    } else if campfire {
         "campfire"
     } else if current == GameEngine::Stock {
         "stock"
@@ -95,13 +99,15 @@ fn engine(s: &Page) -> Markup {
                 div class=(if s.summary.lab{"sj-choices"}else{"sj-choices with-campfire"}){
                     @for (id,name,ico,ver,note) in [
                         ("starvejit","StarveJIT 上游版","cpu",s.summary.package.version.as_str(),"使用上游发布的原版运行库，可在更新中心独立升级或回退。"),
-                        ("campfire","StarveJIT · 营火版","ram",CAMPFIRE_VM_VERSION,"按需分配 JIT 缓存，复用实体事件字段名，回收模组释放的空闲内存页。独立选择，下次启动生效。"),
+                        ("campfire","营火版 · 经典","ram",CAMPFIRE_BASE_VERSION,"已有营火房间默认沿用此版。需要对照新内核或排查模组兼容问题时，可切回此版。"),
+                        ("campfire-preview","营火版 · 性能","ram",CAMPFIRE_VM_VERSION,"保留 2.6.7 的实体读写优化。原性能预览房间继续使用此版。"),
+                        ("campfire-memory","营火版 · 低配优化","ram",CAMPFIRE_MEMORY_VERSION,"优化实体读写、模组私有表和内存页复用。专服 768999 开启多模组省内存且系统支持时，还可压缩并共享只读资源。"),
                         ("stock","官方原版","shield","","直接启动官方专服，适合游戏更新后或排查模组兼容问题。")
                     ]{
-                      @if id!="campfire" || !s.summary.lab {
+                      @if !id.starts_with("campfire") || !s.summary.lab {
                         button type="button" class=(if chosen==id{"sj-choice chosen"}else{"sj-choice"})
                             data-act="set-engine" data-id=(id) aria-pressed=(chosen==id) disabled[locked]{
-                            span.engine-symbol{@if id=="campfire"{img src="/icon.svg" width="36" height="36" alt="";}@else{(icon(ico))}}
+                            span.engine-symbol{@if id.starts_with("campfire"){img src="/icon.svg" width="36" height="36" alt="";}@else{(icon(ico))}}
                             span.sj-title{
                                 strong{(name) @if !ver.is_empty(){small{" v"(ver)}}}
                                 span{(note)}
@@ -112,7 +118,7 @@ fn engine(s: &Page) -> Markup {
                     }
                 }
                 @if campfire {
-                    p.tuning-note{"基于上游 v"(SJ_VERSION)"，使用独立运行库。建议先备份，在同一存档、模组和人数分布下对比。遇到兼容问题可停服切回上游版。"}
+                    p.tuning-note{"基于上游 v"(SJ_VERSION)"，使用独立运行库。保存后下次启动生效。两版性能记录分开统计，遇到卡顿或兼容问题可停服切回原版本。"}
                 }
             }
             @if current==GameEngine::StarveJit && !s.summary.lab {
@@ -167,6 +173,22 @@ fn engine(s: &Page) -> Markup {
                                 @if let Some(a)=shard{
                                     @if !a.engine_note.is_empty(){p{(&a.engine_note)}}
                                     @if a.native_opts && a.engine==LoadState::Enabled {p{"收到原生优化模块的启动日志"}}
+                                    @if a.resource_requested {
+                                        @if a.resource_enabled == Some(false) {
+                                            p{"系统未启用资源压缩，已保留常规资源加载。"}
+                                        } @else if let Some(kib) = a.resource_saved_kib {
+                                            p{(format!("启动时压缩净额约 {:.1} MiB",kib as f64 / 1024.0))
+                                                @if let Some(n) = a.resource_archive_records {
+                                                    (if a.resource_received { " · 跨世界复用 " } else { " · 只读归档匹配 " }) (n) " 块"
+                                                }
+                                            }
+                                            p{"实际内存请看 PSS，压缩净额随资源读回而变化。"}
+                                        } @else if a.resource_enabled == Some(true) {
+                                            p{"资源模块已启用，暂无压缩统计。"}
+                                        } @else {
+                                            p{"已请求资源压缩，尚未收到启用回执。"}
+                                        }
+                                    }
                                     @if a.memory_at>0 {
                                         p{(format!("PSS {:.1} MiB · 私有 {:.1} MiB · 换出 {:.1} MiB",a.pss,a.private_mib,a.swap_mib))}
                                         p{(if let Some(mib)=a.lua_mib {format!("Lua 堆 {mib:.1} MiB")}else{"Lua 堆未报告".into()}) " · 内存采样 " (clock(a.memory_at))}

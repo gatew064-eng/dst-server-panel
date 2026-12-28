@@ -123,7 +123,7 @@ fn summary(s: &Server, user: MemberKey, focus: Option<u32>) -> Http {
         .map(|r| r.id)
         .collect();
     let availability = p.available();
-    let (package, campfire) = p.package_pair();
+    let (package, campfire, campfire_preview, campfire_memory) = p.packages();
     let summary = Summary {
         lab: cfg!(windows),
         ready: availability.is_ok(),
@@ -168,6 +168,8 @@ fn summary(s: &Server, user: MemberKey, focus: Option<u32>) -> Http {
         has_session,
         package,
         campfire,
+        campfire_preview,
+        campfire_memory,
     };
     data(Ok(summary))
 }
@@ -234,12 +236,18 @@ async fn sockets(State(s): State<App>, Path(id): Path<u32>, h: HeaderMap) -> Htt
     data(Ok(checks))
 }
 async fn repair(State(s): State<App>, h: HeaderMap) -> Http {
-    repair_vm(s, h, false).await
+    repair_vm(s, h, None).await
 }
 async fn repair_campfire(State(s): State<App>, h: HeaderMap) -> Http {
-    repair_vm(s, h, true).await
+    repair_vm(s, h, Some(CampfireBuild::Base)).await
 }
-async fn repair_vm(s: App, h: HeaderMap, campfire: bool) -> Http {
+async fn repair_preview(State(s): State<App>, h: HeaderMap) -> Http {
+    repair_vm(s, h, Some(CampfireBuild::Preview)).await
+}
+async fn repair_memory(State(s): State<App>, h: HeaderMap) -> Http {
+    repair_vm(s, h, Some(CampfireBuild::Memory)).await
+}
+async fn repair_vm(s: App, h: HeaderMap, campfire: Option<CampfireBuild>) -> Http {
     owner(&s, &h)?;
     write(s, move |s| {
         if s.dir.jobs.busy() {
@@ -248,8 +256,8 @@ async fn repair_vm(s: App, h: HeaderMap, campfire: bool) -> Http {
         if !s.runtime.active().is_empty() {
             return Err("先停止所有房间，再修复引擎".into());
         }
-        if campfire {
-            s.dir.install_campfire()?;
+        if let Some(build) = campfire {
+            s.dir.install_campfire(build)?;
         } else {
             s.dir.restore_bundled()?;
         }
@@ -556,6 +564,8 @@ pub fn router() -> Router<App> {
         .route("/api/maintenance/{id}", post(maintain))
         .route("/api/engine/repair", post(repair))
         .route("/api/engine/repair-campfire", post(repair_campfire))
+        .route("/api/engine/repair-campfire-preview", post(repair_preview))
+        .route("/api/engine/repair-campfire-memory", post(repair_memory))
         .route("/api/status/{id}", get(status))
         .route("/api/sockets/{id}", get(sockets))
         .route("/api/save", post(save))

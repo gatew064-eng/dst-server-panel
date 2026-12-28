@@ -70,6 +70,13 @@ pub struct Room {
     // in by installing a panel update or changing the upstream selection.
     #[serde(default)]
     pub campfire_vm: bool,
+    // Rooms saved by the 2.5.1 release keep their 2.3.0 VM until explicitly changed.
+    #[serde(default)]
+    pub campfire_preview: bool,
+    // An explicit opt-in on top of the existing preview slot. The old
+    // panel can still read these rooms and use its own preview image.
+    #[serde(default)]
+    pub campfire_memory: bool,
     // Missing in pre-2.0 rooms. A panel upgrade must not change game policy.
     #[serde(flatten, with = "stored_tuning")]
     pub tuning: Tuning,
@@ -92,10 +99,41 @@ pub const SJ_VERSION: &str = "1.2.12";
 #[macro_export]
 macro_rules! campfire_vm_version {
     () => {
-        "2.3.0"
+        "2.6.7"
     };
 }
 pub const CAMPFIRE_VM_VERSION: &str = crate::campfire_vm_version!();
+#[macro_export]
+macro_rules! campfire_memory_version {
+    () => {
+        "3.0.0"
+    };
+}
+pub const CAMPFIRE_MEMORY_VERSION: &str = crate::campfire_memory_version!();
+#[macro_export]
+macro_rules! campfire_base_version {
+    () => {
+        "2.3.0"
+    };
+}
+pub const CAMPFIRE_BASE_VERSION: &str = crate::campfire_base_version!();
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CampfireBuild {
+    Base,
+    Preview,
+    Memory,
+}
+impl CampfireBuild {
+    pub fn version(self) -> &'static str {
+        match self {
+            Self::Base => CAMPFIRE_BASE_VERSION,
+            Self::Preview => CAMPFIRE_VM_VERSION,
+            Self::Memory => CAMPFIRE_MEMORY_VERSION,
+        }
+    }
+}
+
 // A v2.0 rollback must still be able to read a room saved with both
 // switches on. Retain the recognized compact profile and add one flag.
 mod stored_tuning {
@@ -241,6 +279,15 @@ impl Room {
     pub fn uses_campfire(&self) -> bool {
         self.engine == GameEngine::StarveJit && self.campfire_vm
     }
+    pub fn campfire_build(&self) -> Option<CampfireBuild> {
+        self.uses_campfire().then_some(if self.campfire_preview && self.campfire_memory {
+            CampfireBuild::Memory
+        } else if self.campfire_preview {
+            CampfireBuild::Preview
+        } else {
+            CampfireBuild::Base
+        })
+    }
     pub fn engine_label(&self) -> &'static str {
         if self.uses_campfire() {
             "StarveJIT · 营火版"
@@ -303,6 +350,8 @@ impl Room {
             shard_key: String::new(),
             engine: GameEngine::StarveJit,
             campfire_vm: false,
+            campfire_preview: false,
+            campfire_memory: false,
             tuning: Tuning::Standard,
             split_threads: false,
             auto_threads: false,
@@ -412,6 +461,11 @@ pub struct Shard {
     pub detected_build: String,
     pub engine_note: String,
     pub native_opts: bool,
+    pub resource_requested: bool,
+    pub resource_enabled: Option<bool>,
+    pub resource_saved_kib: Option<u32>,
+    pub resource_received: bool,
+    pub resource_archive_records: Option<u32>,
     pub paused: bool,
     pub days: Option<u32>,
     pub season: Option<u8>,
@@ -521,6 +575,9 @@ pub struct Summary {
     pub availability: String,
     pub package: Package,
     pub campfire: Package,
+    pub campfire_preview: Package,
+    #[serde(default)]
+    pub campfire_memory: Package,
     pub maintenance: Maintenance,
     pub account: String,
     pub role: String,
@@ -530,10 +587,11 @@ pub struct Summary {
 }
 impl Summary {
     pub fn package_for(&self, room: &Room) -> &Package {
-        if room.uses_campfire() {
-            &self.campfire
-        } else {
-            &self.package
+        match room.campfire_build() {
+            Some(CampfireBuild::Base) => &self.campfire,
+            Some(CampfireBuild::Preview) => &self.campfire_preview,
+            Some(CampfireBuild::Memory) => &self.campfire_memory,
+            None => &self.package,
         }
     }
 }

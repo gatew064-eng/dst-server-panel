@@ -1,4 +1,4 @@
-Third-party Rust notices for Campfire 2.5.1
+Third-party Rust notices for Campfire 3.0.0
 
 Cargo.lock dependencies, including build and platform dependencies.
 Identical license texts are included once for the listed packages.

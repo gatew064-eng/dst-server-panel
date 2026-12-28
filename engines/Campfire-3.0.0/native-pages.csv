@@ -1,0 +1,5 @@
+version,shard,vm_hwm_kib,loader_kib,packed_input_kib,pack_live_saved_kib,restored_at_seal_kib,archive_role,records,matched_kib,replaced_kib,archive_len_kib,archive_perms,archive_inode,archive_rss_kib,archive_pss_kib,archive_private_dirty_kib
+2.6.18,Master,926108,686260,615556,420160,88,2,8965,91477,109708,91249,r--s,1024,91252,45626,0
+2.6.18,Caves,771152,686260,615556,420240,0,1,8967,91483,109716,91249,r--s,1024,91252,45626,0
+3.0.0,Master,920836,686260,622736,425492,92,2,9046,92083,110544,91849,r--s,2,91852,45926,0
+3.0.0,Caves,766672,686260,622736,425572,0,1,9048,92090,110556,91849,r--s,2,91852,45926,0

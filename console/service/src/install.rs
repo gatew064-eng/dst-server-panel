@@ -1,4 +1,4 @@
-//! The loader and both VM images are embedded in the manager. Repair never
+//! The loader and all three VM images are embedded in the manager. Repair never
 //! downloads executable content or touches the official server directory.
 use crate::{catalog, storage, Any, Layout};
 use camp_core::*;
@@ -14,6 +14,21 @@ const IMAGE: [&[u8]; 2] = [
     include_bytes!("../../../engines/StarveJIT-1.2.12/libstarvejit_dst.so"),
     include_bytes!("../../../engines/StarveJIT-1.2.12/libstarvejit.so"),
 ];
+const BASE: &[u8] = include_bytes!(concat!(
+    "../../../engines/Campfire-",
+    camp_core::campfire_base_version!(),
+    "/libstarvejit.so"
+));
+const MEMORY: &[u8] = include_bytes!(concat!(
+    "../../../engines/Campfire-",
+    camp_core::campfire_memory_version!(),
+    "/libstarvejit.so"
+));
+const RESOURCES: &[u8] = include_bytes!(concat!(
+    "../../../engines/Campfire-",
+    camp_core::campfire_memory_version!(),
+    "/libcamp_resources.so"
+));
 const CAMPFIRE: &[u8] = include_bytes!(concat!(
     "../../../engines/Campfire-",
     camp_core::campfire_vm_version!(),
@@ -55,8 +70,8 @@ impl Layout {
     }
     #[cfg(target_os = "linux")]
     pub(crate) fn room_engine_dir(&self, r: &Room) -> PathBuf {
-        if r.uses_campfire() {
-            self.root.join(catalog::CAMPFIRE_DIR)
+        if let Some(build) = r.campfire_build() {
+            self.root.join(catalog::bundled(build).0)
         } else {
             self.sj_dir()
         }
@@ -90,14 +105,20 @@ impl Layout {
         self.write_pair(self.slot(""), IMAGE, catalog::LIBS)?;
         self.select_engine(String::new())
     }
-    pub(crate) fn install_campfire(&self) -> Any<()> {
+    pub(crate) fn install_campfire(&self, build: CampfireBuild) -> Any<()> {
         if !cfg!(target_os = "linux") {
             return Err("营火版仅支持原生 Linux x86-64 专服".into());
         }
+        let (dir, lib) = catalog::bundled(build);
+        let image = match build {
+            CampfireBuild::Base => BASE,
+            CampfireBuild::Preview => CAMPFIRE,
+            CampfireBuild::Memory => MEMORY,
+        };
         self.write_pair(
-            self.root.join(catalog::CAMPFIRE_DIR),
-            [IMAGE[0], CAMPFIRE],
-            [catalog::LIBS[0], catalog::CAMPFIRE_LIB],
+            self.root.join(dir),
+            [IMAGE[0], image],
+            [catalog::LIBS[0], lib],
         )
     }
     fn write_pair(&self, dir: PathBuf, images: [&[u8]; 2], libs: [(u64, &str); 2]) -> Any<()> {
@@ -108,6 +129,12 @@ impl Layout {
             if data.len() as u64 != n || format!("{:x}", Sha256::digest(data)) != expected {
                 return Err("内嵌 StarveJIT 文件校验失败，请重新获取管理器".into());
             }
+        }
+        if dir.file_name().and_then(|n| n.to_str()) == Some(catalog::MEMORY_DIR) {
+            if (RESOURCES.len() as u64, catalog::hash(RESOURCES).as_str()) != catalog::RESOURCE_LIB {
+                return Err("营火原生资源库内嵌文件校验失败".into());
+            }
+            storage::store(&dir.join(catalog::RESOURCE_FILE), RESOURCES)?;
         }
         for (name, bytes) in SJ_LIBS.into_iter().zip(images) {
             storage::store(&dir.join(name), bytes)?;
@@ -121,26 +148,29 @@ impl Layout {
         Ok(())
     }
     pub(crate) fn package(&self) -> Package {
-        self.package_image(false)
+        self.package_image(None)
     }
-    pub(crate) fn package_image(&self, campfire: bool) -> Package {
-        self.check_image(campfire, &mut None)
+    pub(crate) fn package_image(&self, build: Option<CampfireBuild>) -> Package {
+        self.check_image(build, &mut None)
     }
-    pub(crate) fn package_pair(&self) -> (Package, Package) {
+    pub(crate) fn packages(&self) -> (Package, Package, Package, Package) {
         // One snapshot per UI request. Never carry the executable digest
         // across requests or into the launch check of either world.
         let mut game = None;
         (
-            self.check_image(false, &mut game),
-            self.check_image(true, &mut game),
+            self.check_image(None, &mut game),
+            self.check_image(Some(CampfireBuild::Base), &mut game),
+            self.check_image(Some(CampfireBuild::Preview), &mut game),
+            self.check_image(Some(CampfireBuild::Memory), &mut game),
         )
     }
-    fn check_image(&self, campfire: bool, _game: &mut Option<(u64, String)>) -> Package {
-        let version = if campfire {
-            CAMPFIRE_VM_VERSION
-        } else {
-            SJ_VERSION
-        };
+    fn check_image(
+        &self,
+        build: Option<CampfireBuild>,
+        _game: &mut Option<(u64, String)>,
+    ) -> Package {
+        let campfire = build.is_some();
+        let version = build.map_or(SJ_VERSION, CampfireBuild::version);
         let mut out = Package {
             version: version.into(),
             ..Default::default()
@@ -149,8 +179,8 @@ impl Layout {
             out.issue = "营火版仅支持原生 Linux x86-64 专服".into();
             return out;
         }
-        let dir = if campfire {
-            self.root.join(catalog::CAMPFIRE_DIR)
+        let dir = if let Some(selected) = build {
+            self.root.join(catalog::bundled(selected).0)
         } else {
             self.sj_dir()
         };
@@ -227,7 +257,45 @@ mod tests {
             camp.libs[1],
             (CAMPFIRE.len() as u64, catalog::hash(CAMPFIRE))
         );
+        assert_eq!(copy.campfire_build(), Some(CampfireBuild::Base));
+        let base = catalog::manifest(std::path::Path::new(catalog::BASE_DIR)).unwrap();
+        assert_eq!(base.games, upstream.games);
+        assert_eq!(base.libs[1], (BASE.len() as u64, catalog::hash(BASE)));
+        assert_ne!(camp.libs[1], base.libs[1]);
+        let legacy: Room =
+            serde_json::from_str(r#"{"id":9,"engine":"starvejit","campfire_vm":true}"#).unwrap();
+        assert_eq!(legacy.campfire_build(), Some(CampfireBuild::Base));
+        assert_eq!(legacy.campfire_build().unwrap().version(), "2.3.0");
+        r.campfire_preview = true;
+        let preview: Room = serde_json::from_slice(&serde_json::to_vec(&r).unwrap()).unwrap();
+        assert_eq!(preview.campfire_build(), Some(CampfireBuild::Preview));
+        let mut summary = Summary::default();
+        summary.campfire.version = CAMPFIRE_BASE_VERSION.into();
+        summary.campfire_preview.version = CAMPFIRE_VM_VERSION.into();
+        assert_eq!(summary.package_for(&legacy).version, CAMPFIRE_BASE_VERSION);
+        assert_eq!(summary.package_for(&preview).version, CAMPFIRE_VM_VERSION);
+        let old: Room = serde_json::from_str(
+            r#"{"id":10,"engine":"starvejit","campfire_vm":true,"campfire_preview":true}"#,
+        ).unwrap();
+        assert_eq!(old.campfire_build(), Some(CampfireBuild::Preview));
+        assert_eq!(old.campfire_build().unwrap().version(), "2.6.7");
+        r.campfire_memory = true;
+        let memory: Room = serde_json::from_value(serde_json::to_value(&r).unwrap()).unwrap();
+        assert_eq!(memory.campfire_build(), Some(CampfireBuild::Memory));
+        summary.campfire_memory.version = CAMPFIRE_MEMORY_VERSION.into();
+        assert_eq!(summary.package_for(&memory).version, CAMPFIRE_MEMORY_VERSION);
+        let (dir, lib) = catalog::bundled(CampfireBuild::Memory);
+        assert_eq!(dir, format!("campfire-{CAMPFIRE_MEMORY_VERSION}"));
+        assert_eq!(lib.0, MEMORY.len() as u64);
+        assert_eq!(lib.1, catalog::hash(MEMORY));
+        assert_eq!(catalog::RESOURCE_LIB.0, RESOURCES.len() as u64);
+        assert_eq!(catalog::RESOURCE_LIB.1, catalog::hash(RESOURCES));
+        let manifest = catalog::manifest(std::path::Path::new(dir)).unwrap();
+        assert_eq!(manifest.libs[0], upstream.libs[0]);
+        assert_eq!(manifest.games, upstream.games);
+        assert_eq!(manifest.libs[1], (lib.0, lib.1.into()));
         r.engine = GameEngine::Stock;
+        assert!(r.campfire_build().is_none());
         assert!(!r.uses_campfire());
     }
 }

@@ -65,6 +65,22 @@ pub fn tune(cmd: &mut std::process::Command, policy: Tuning) {
     }
 }
 
+// The upstream Bullet pool uses the main thread plus three helpers per
+// shard. A spinning barrier competes with the other world's main thread
+// when there are fewer CPUs than workers. Reserve one simulation thread
+// per world first, then share the remaining CPUs equally. The loader uses
+// its original serial physics path for one worker. Do not change solver
+// iterations, max substeps, sim speed or the CPU affinity policy.
+#[cfg(any(target_os = "linux", test))]
+pub fn physics_team(room: &Room, guest: bool, cpus: u32) -> Option<u32> {
+    if guest || room.campfire_build() != Some(camp_core::CampfireBuild::Memory) {
+        return None;
+    }
+    let worlds = if room.caves { 2 } else { 1 };
+    let team = (cpus / worlds).clamp(1, 4);
+    (team < 4).then_some(team)
+}
+
 #[cfg(any(target_os = "linux", test))]
 pub fn sample_period(paused: bool, starting: bool) -> u64 {
     if starting {
@@ -74,6 +90,15 @@ pub fn sample_period(paused: bool, starting: bool) -> u64 {
     } else {
         12
     }
+}
+
+// A resource layout is tied to a verified server executable, never to
+// workshop IDs. Other game builds retain their normal native allocator.
+#[cfg(any(target_os = "linux", test))]
+pub fn native_resources(room: &Room, guest: bool, build: &str) -> bool {
+    build == "768999"
+        && room.campfire_build() == Some(camp_core::CampfireBuild::Memory)
+        && matches!(profile(room, guest), Tuning::Compact | Tuning::Combined)
 }
 
 // /proc/PID/net is shared by the whole network namespace. A matching port
@@ -207,6 +232,34 @@ mod tests {
         );
         assert!(!separate["Caves/modoverrides.lua"].contains("first"));
     }
+    #[test]
+    fn physics_team_respects_the_original_engine_and_world_count() {
+        let mut r = Room::new(1);
+        r.engine = GameEngine::StarveJit;
+        r.caves = true;
+        assert_eq!(physics_team(&r, false, 2), None);
+        r.campfire_vm = true;
+        r.campfire_preview = true;
+        assert_eq!(physics_team(&r, false, 2), None);
+        r.campfire_memory = true;
+        assert_eq!(physics_team(&r, true, 2), None);
+        assert_eq!(physics_team(&r, false, 1), Some(1));
+        assert_eq!(physics_team(&r, false, 2), Some(1));
+        assert_eq!(physics_team(&r, false, 4), Some(2));
+        assert_eq!(physics_team(&r, false, 8), None);
+        r.tuning = Tuning::Balanced;
+        assert!(!native_resources(&r, false, "768999"));
+        r.tuning = Tuning::Combined;
+        assert!(native_resources(&r, false, "768999"));
+        assert!(!native_resources(&r, true, "768999"));
+        assert!(!native_resources(&r, false, "unknown"));
+        r.caves = false;
+        assert_eq!(physics_team(&r, false, 2), Some(2));
+        r.engine = GameEngine::Stock;
+        assert!(!native_resources(&r, false, "768999"));
+        assert_eq!(physics_team(&r, false, 2), None);
+    }
+
     #[test]
     fn legacy_and_stock_do_not_opt_in() {
         let mut r: Room = serde_json::from_str(r#"{"id":1,"engine":"starvejit"}"#).unwrap();

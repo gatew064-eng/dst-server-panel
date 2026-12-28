@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>饥荒联机版专用服务器管理面板</strong><br>
-  一行命令部署到 Ubuntu。在电脑或手机上管理地面、洞穴、模组与存档。
+  v3.0.0　·　Ubuntu 一行部署　·　电脑和手机都能管理地面、洞穴、模组与存档。
 </p>
 
 <p align="center">
@@ -23,7 +23,18 @@
   <sub>营火 2.5.1　·　世界设置使用已安装专服的原版图标　·　房间为演示数据</sub>
 </p>
 
-## 2.5.1　按游戏里的图标设置世界
+## 3.0　给双核主机多留一点余量
+
+在「StarveJIT 引擎」中选择 **营火版 · 低配优化 3.0.0**，再套用 **2 核 4G 预设**。面板可同时开启双核均衡、多模组省内存与按负载自动分配。引擎沿用实体更新和 JIT 优化，Rust 分配器优先复用驻留页。满足条件时，两个世界还能共用一份只读资源归档。回到引擎页即可按世界核对加载、压缩与内存读数。
+
+| 本地离线短测 | 地面主线程 | 洞穴主线程 | 两进程合计 CPU | 末次合计 PSS |
+| --- | ---: | ---: | ---: | ---: |
+| 2.6.18 本地预览 | 8.38% | 7.44% | 17.31% | 1,238.05 MiB |
+| 3.0.0 低配优化 | 6.55% | 6.45% | 14.10% | 1,225.77 MiB |
+
+同一存档，2 vCPU、4 GiB、5 个模组，每个世界额外唤醒 80 个实体，零玩家，每版约 20 秒。仅比较本轮两个构建。语言表的新增 RSS 仍偏高，四人连续两个四季的延迟和稳定性有待实服验证。[查看测量条件、适用构建与风险](docs/ENGINE.md)
+
+## 按游戏里的图标设置世界
 
 **想缩短冬天，或是关掉地面自燃？** 进入「世界设置 → 地面 → 常用」，找到「冬季长度」或「自燃」。点左右箭头逐档调整，也可以点中间的值直接选择。点卡片右上角的还原按钮，就能让这一项重新跟随预设。
 
@@ -36,7 +47,7 @@
 
 图标来自本机已安装的饥荒联机版专服。面板根据游戏配置键、图集和纹理名匹配，只有已登录的管理界面能向服务请求。没有安装专服或缺少原图时，仍可用文字调档。
 
-**从 2.4 或 2.5.0 升级**　保留原来的房间设置和引擎选择，无需重装游戏。面板 v2.5.1 沿用营火版引擎 v2.3.0 和上游 StarveJIT v1.2.12。本次更新集中在配置体验，低频双核 4 GiB 主机的四人双世界长档表现仍需实服验证。
+**已有房间**　从公开版 2.5.1 升级会保留房间配置和引擎选择。原营火版仍使用经典引擎 2.3.0。新引擎需要手动选择，保存并重启房间后生效。无需重装游戏。
 
 [更新指南](docs/UPDATES.md)　·　[使用手册](docs/OPERATIONS.md)　·　[引擎实测](docs/ENGINE.md)　·　[验证记录](docs/VALIDATION.md)
 
@@ -50,10 +61,10 @@
 curl -fsSL https://github.com/gatew064-eng/dst-server-panel/releases/latest/download/install.sh | bash
 ```
 
-**镜像加速**　访问 GitHub 困难时，改用这条命令安装 v2.5.1。
+**镜像加速**　访问 GitHub 困难时，改用这条命令安装 v3.0.0。
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.5.1/install.sh | bash -s -- --mirror https://gh-proxy.com
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v3.0.0/install.sh | bash -s -- --mirror https://gh-proxy.com
 ```
 
 两条命令任选其一。加速版通过 jsDelivr 获取脚本，优先从 gh-proxy.com 下载运行包。安装器会核对文件大小和 SHA-256。只使用你信任的脚本来源。
@@ -67,7 +78,7 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.5.1/inst
 | **01　登录面板** | 安装结束后，终端会显示 HTTPS 地址、证书指纹和管理员密钥。建议只向自己的公网 IP 放行 TCP `17371`。打开地址，核对自签名证书指纹后登录。 |
 | **02　安装专服** | 进入「更新中心 → 饥荒联机版专用服务器」，点击「一键安装」。SteamCMD 默认使用多源加速，线路不稳定可选择「兼容模式」。建议为游戏、模组和备份预留至少 10 GiB 磁盘空间。 |
 | **03　开放房间** | 在「房间设置 → 网络与权限」填入 [Klei 服务器令牌](https://accounts.klei.com/account/game/servers?game=DontStarveTogether)，关闭「离线模式」。公开房间还需关闭「仅局域网」。按实际设置放行游戏 UDP 端口，首个房间默认地面 `11015`、洞穴 `11016`。 |
-| **04　启动世界** | 在「StarveJIT 引擎」确认已选择 StarveJIT 并保存，回到「运行概览」点击「启动房间」。朋友在游戏内加入房间，管理员密钥只留给服主。 |
+| **04　启动世界** | 在「StarveJIT 引擎」选择与专服兼容的引擎并保存，回到「运行概览」点击「启动房间」。朋友在游戏内加入房间，管理员密钥只留给服主。 |
 
 忘了地址或密钥，可以在服务器终端运行 `sudo campfire address` 或 `sudo campfire key`。使用弹性 IP、NAT 或自有域名时，请看[地址与证书设置](docs/CONNECT.md)。
 
@@ -93,6 +104,7 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.5.1/inst
 
 | 环境 | 当前验证范围 |
 | --- | --- |
+| 营火 3.0.0 | Ubuntu x86-64 专服 768999 双世界离线运行，核对 VM 接口、脚本校验、跨进程共享和尾页恢复。其他专服构建不启用该资源压缩路径。 |
 | 面板 2.5.1 | 对照本地专服核对全部 181 个世界设置键的贴图映射。核对 9 个真实工坊条目的缩略图和缺图时的文字显示。 |
 | 面板 2.5.0 | 离线构建 Ubuntu x86-64 程序，验证世界设置导出、模组批量启停和只读权限。手机截图来自浏览器模拟。 |
 | 面板 2.4.0 | 离线构建并检查 Ubuntu x86-64 程序，浏览器使用模拟数据验证桌面与手机界面、只读权限和草稿保护。 |
@@ -117,7 +129,7 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.5.1/inst
 
 ### 模组管理
 
-**v2.5.1 只显示模组自己的 Steam 封面。** 卡片、列表和[创意工坊搜索结果](docs/workshop-25.webp)均按工坊 ID 匹配。没有封面或加载失败时，直接显示名称和可点击的工坊编号。已保存的模组可在「我的模组」点击「获取工坊封面」或「刷新资料」更新公开资料。
+**自 v2.5.1 起只显示模组自己的 Steam 封面。** 卡片、列表和[创意工坊搜索结果](docs/workshop-25.webp)均按工坊 ID 匹配。没有封面或加载失败时，直接显示名称和可点击的工坊编号。已保存的模组可在「我的模组」点击「获取工坊封面」或「刷新资料」更新公开资料。
 
 通过地面、洞穴和客户端标签确认模组用在哪一端。按名称或文件大小排序只影响清单显示。工坊文件大小不能用来估算游戏运行时的内存。
 
@@ -151,10 +163,10 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.5.1/inst
 
 **v1.4.0 及以上托管版**　保存世界、停止所有房间并备份，等维护任务结束后，在「更新中心 → 营火管理面板」点击「一键更新」。网页会自动重连。如果新版无法通过原密钥登录、房间读取和版本检查，服务会自动回退。成功后也可以在同一位置恢复上个面板版本。
 
-**需要新版终端工具或旧面板无法访问 GitHub**　网页更新仅替换程序。要一并安装 v2.5.1 的证书、诊断和服务管理工具，先保存世界、停止全部房间并备份，等待下载结束或取消任务，再在已托管的服务器上执行下面一条命令。
+**需要新版终端工具或旧面板无法访问 GitHub**　网页更新仅替换程序。要一并安装 v3.0.0 的证书、诊断和服务管理工具，先保存世界、停止全部房间并备份，等待下载结束或取消任务，再在已托管的服务器上执行下面一条命令。
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.5.1/install.sh | bash -s -- --mirror https://gh-proxy.com --upgrade
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v3.0.0/install.sh | bash -s -- --mirror https://gh-proxy.com --upgrade
 ```
 
 使用原地址和密钥登录。手动运行 `./start.sh` 的用户请先阅读[迁移说明](docs/CONNECT.md)。
@@ -172,7 +184,7 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v2.5.1/inst
 | 来源项目 | 营火如何使用 |
 | --- | --- |
 | [DMP · miracleEverywhere/dst-management-platform-api](https://github.com/miracleEverywhere/dst-management-platform-api) | 房间与分片管理、创意工坊搜索、模组配置和受限 Lua 解析流程参考了 DMP。2.5 也借鉴了其[世界图标与调档](https://github.com/miracleEverywhere/dst-management-platform-web/blob/cdeb8d56dff6a661756562110552776fba34be8f/src/views/game/components/base/levelDataSetting.vue)和[模组管理](https://github.com/miracleEverywhere/dst-management-platform-web/blob/cdeb8d56dff6a661756562110552776fba34be8f/src/views/game/components/mod/modTable.vue)的交互。营火用 Rust 独立实现这些管理功能，运行时无需部署 DMP 后端或数据库。 |
-| [StarveJIT · f1sherb0y/StarveJIT](https://github.com/f1sherb0y/StarveJIT) | 营火内置 [StarveJIT v1.2.12 的 Linux x64 专服运行库](https://github.com/f1sherb0y/StarveJIT/releases/tag/v1.2.12) `libstarvejit.so` 和 `libstarvejit_dst.so`。上游版原样保留两份文件。营火版复用上游加载器，单独从源码编译修改过的虚拟机，加入 Rust 回收和数组扫描代码。 |
+| [StarveJIT · f1sherb0y/StarveJIT](https://github.com/f1sherb0y/StarveJIT) | 营火内置 [StarveJIT v1.2.12 的 Linux x64 专服运行库](https://github.com/f1sherb0y/StarveJIT/releases/tag/v1.2.12) `libstarvejit.so` 和 `libstarvejit_dst.so`。上游版原样保留两份文件。营火版复用上游加载器，单独从源码编译修改过的虚拟机，加入 Rust 内存分配、实体扫描和可选的只读资源共享实现。 |
 
 [查看参考代码、上游文件校验值和第三方许可证](THIRD_PARTY.md)
 

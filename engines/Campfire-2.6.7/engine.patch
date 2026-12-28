@@ -1,0 +1,4691 @@
+diff --git a/vm/src/lib_jit.c b/vm/src/lib_jit.c
+index eaa4eb792ed90dcb1a912c5f26c6ef9cbdd3b90f..468a80a81eda7bd82a994745135f8d26d54ac1be 100644
+--- a/vm/src/lib_jit.c
++++ b/vm/src/lib_jit.c
+@@ -790,16 +790,69 @@ static void jit_init(lua_State *L)
+ }
+ #endif
+ 
+ #ifdef STARVEJIT
++/* The engine may call cSimulation::Update more than once per game
++** tick. This C callback is scheduled by the world once per simulation
++** step. Never infer ticks from the JIT reset counter or the real-time
++** clock exposed by the headless renderer. */
++static int camp_sample_tick(lua_State *L)
++{
++  GG_State *gg = G2GG(G(L));
++  if (gg->camp_timing) {
++    uint64_t now = sj_prof_wall_ns();
++    uint64_t prev = gg->camp_last_ns;
++    if (prev && now > prev && gg->camp_steps < 6001u) {
++      uint64_t dt = now - prev;
++      gg->camp_steps++;
++      gg->camp_span_ns += dt;
++      gg->camp_long += dt >= 50000000ULL;
++      gg->camp_severe += dt >= 100000000ULL;
++      if (dt > gg->camp_peak_ns) gg->camp_peak_ns = dt;
++    }
++    gg->camp_last_ns = now;
++  }
++  return 0;
++}
++
++/* Lazily expose interval totals, never wall time or internal pointers.
++** true starts/drains the local window. false disarms and clears it. */
++static int camp_read_frames(lua_State *L)
++{
++  GG_State *gg = G2GG(G(L));
++  int active = lua_toboolean(L, 1);
++  if (active) {
++    lua_pushinteger(L, gg->camp_steps);
++    lua_pushinteger(L, gg->camp_long);
++    lua_pushinteger(L, gg->camp_severe);
++    lua_pushnumber(L, (lua_Number)(gg->camp_peak_ns / 1000000ULL));
++    lua_pushnumber(L, (lua_Number)(gg->camp_span_ns / 1000000ULL));
++  }
++  if (!active || !gg->camp_timing) gg->camp_last_ns = 0;
++  gg->camp_timing = active ? 1u : 0u;
++  gg->camp_steps = gg->camp_long = gg->camp_severe = 0;
++  gg->camp_peak_ns = gg->camp_span_ns = 0;
++  return active ? 5 : 0;
++}
++
+ /* Lazy __index loader for starvejit.profiler so startup GC heap accounting
+    stays unchanged until the profiler is actually accessed, while keeping
+    starvejit.profiler.* usable directly without require(). */
+ static int sj_starvejit_index(lua_State *L)
+ {
+   if (lua_type(L, 2) == LUA_TSTRING) {
+     size_t len = 0;
+     const char *key = lua_tolstring(L, 2, &len);
++    if (key && len == sizeof("campfire_tick") - 1u &&
++        memcmp(key, "campfire_tick", sizeof("campfire_tick") - 1u) == 0) {
++      lua_pushcfunction(L, camp_sample_tick);
++      return 1;
++    }
++    if (key && len == sizeof("campfire_frames") - 1u &&
++        memcmp(key, "campfire_frames", sizeof("campfire_frames") - 1u) == 0) {
++      lua_pushcfunction(L, camp_read_frames);
++      return 1;
++    }
+     if (key && len == 8 && memcmp(key, "profiler", 8) == 0) {
+       luaL_findtable(L, LUA_REGISTRYINDEX, "_LOADED", 16);
+       lua_getfield(L, -1, LUA_STARVEJITLIBNAME ".profiler");
+       if (!lua_istable(L, -1)) {
+diff --git a/vm/src/lj_api.c b/vm/src/lj_api.c
+index 57683025d6abd4004dbd51d00e73b71c91e29664..9070784d1d7f96d679af5be1f12882f027d6183f 100644
+--- a/vm/src/lj_api.c
++++ b/vm/src/lj_api.c
+@@ -1191,9 +1191,9 @@ LUA_API void lua_pushlstring(lua_State *L, const char *str, size_t len)
+ {
+   GCstr *s;
+   sj_direct_reentry_guard_top(L);
+   lj_gc_check(L);
+-  s = lj_str_new(L, str, len);
++  s = camp_api_name(L, str, len);
+   setstrV(L, L->top, s);
+   incr_top(L);
+ }
+ 
+@@ -1204,9 +1204,9 @@ LUA_API void lua_pushstring(lua_State *L, const char *str)
+     setnilV(L->top);
+   } else {
+     GCstr *s;
+     lj_gc_check(L);
+-    s = lj_str_newz(L, str);
++    s = camp_api_namez(L, str);
+     setstrV(L, L->top, s);
+   }
+   incr_top(L);
+ }
+@@ -1286,9 +1286,9 @@ LUALIB_API int luaL_newmetatable(lua_State *L, const char *tname)
+   GCtab *regt = tabV(registry(L));
+   TValue *tv;
+   sj_direct_reentry_guard_top(L);
+   lj_gc_mark_fin_dirty(G(L));
+-  tv = lj_tab_setstr(L, regt, lj_str_newz(L, tname));
++  tv = lj_tab_setstr(L, regt, camp_api_namez(L, tname));
+   if (tvisnil(tv)) {
+     GCtab *mt = lj_tab_new(L, 0, 1);
+     settabV(L, tv, mt);
+     settabV(L, L->top++, mt);
+@@ -1376,12 +1376,64 @@ LUA_API void lua_gettable(lua_State *L, int idx)
+ static LJ_AINLINE void api_getfield(lua_State *L, int idx, const char *k)
+ {
+   cTValue *v, *t;
+   TValue key;
++  size_t len;
++  uint32_t *hint = NULL, count = 0, stride = sizeof(Node);
++  uintptr_t base = 0;
+   sj_direct_reentry_guard_top_idx(L, &idx);
+   t = index2adr_check(L, idx);
+-  setstrV(L, &key, lj_str_newz(L, k));
++  len = strlen(k);
++  /* Frequent native -> Lua reads of entity fields. An index is a hint,
++  ** not a key identity. Re-read the current non-nil value and check the
++  ** complete key (including its length) before skipping string interning.
++  ** Tombstones may hold dead keys: never inspect a key before its value. */
++  if (LJ_LIKELY(tvistab(t)) && len > 0 && len <= 64) {
++    GCtab *tab = tabV(t);
++    SJShape *sh = sj_tab_is_shaped(tab) ? sj_tab_shape(tab) : NULL;
++    count = sh ? sh->nkeys : (tab->hmask ? tab->hmask+1u : 0u);
++    if (count) {
++      uint32_t bucket = ((uint32_t)len * 17u ^ (uint8_t)k[0] ^
++                         ((uint32_t)(uint8_t)k[len-1] << 2)) & 127u;
++      uint32_t slot;
++      hint = &G2GG(G(L))->camp_fields[bucket];
++      slot = *hint - 1u;
++      /* Hints store indices only. A dense class can move or change its
++      ** layout between calls. Check the current name and the current
++      ** value even when a previous hint came from a different layout. */
++      if (sh) stride = sizeof(TValue);
++      base = sh ? (uintptr_t)tvref(tab->array) : (uintptr_t)noderef(tab->node);
++      if (slot < count) {
++        cTValue *val;
++        GCstr *s;
++        if (sh) {
++          val = &tvref(tab->array)[slot];
++          s = tvisnil(val) ? NULL : sh->keys[slot];
++        } else {
++          Node *node = &noderef(tab->node)[slot];
++          val = &node->val;
++          s = !tvisnil(val) && tvisstr(&node->key) ? strV(&node->key) : NULL;
++        }
++        if (s && s->len == len && !isdead(G(L), obj2gco(s)) &&
++            memcmp(strdata(s), k, len) == 0) {
++          copyTV(L, L->top, val);
++          incr_top(L);
++          return;
++        }
++      }
++    }
++  }
++  setstrV(L, &key, camp_api_name(L, k, len));
+   v = lj_meta_tget(L, t, &key);
++  if (hint && v && !tvisnil(v)) {
++    uintptr_t offset = (uintptr_t)v - base;
++    if (stride == sizeof(TValue)) {
++      if (offset < count * sizeof(TValue) && offset % sizeof(TValue) == 0)
++        *hint = (uint32_t)(offset / sizeof(TValue)) + 1u;
++    } else if (offset < count * sizeof(Node) && offset % sizeof(Node) == 0) {
++      *hint = (uint32_t)(offset / sizeof(Node)) + 1u;
++    }
++  }
+   if (v == NULL) {
+     L->top += 2;
+     sj_api_vm_call(L, L->top-2, 1+1, sj_caller_retaddr());
+     L->top -= 2+LJ_FR2;
+@@ -1461,9 +1513,9 @@ static LJ_AINLINE int api_getmetafield(lua_State *L, int idx, const char *field)
+   GCtab *mt;
+   sj_direct_reentry_guard_top_idx(L, &idx);
+   mt = api_getmetatable(L, idx);
+   if (mt != NULL) {
+-    cTValue *tv = lj_tab_getstr(mt, lj_str_newz(L, field));
++    cTValue *tv = lj_tab_getstr(mt, camp_api_namez(L, field));
+     if (tv && !tvisnil(tv)) {
+       copyTV(L, L->top, tv);
+       incr_top(L);
+       return 1;
+@@ -1551,9 +1603,9 @@ LUA_API void lua_upvaluejoin(lua_State *L, int idx1, int n1, int idx2, int n2)
+ static LJ_NOINLINE Node *sj_udmt_cache_fill(lua_State *L, const char *tname,
+ 					    SJUdMtCache *ent)
+ {
+   GCtab *regt = tabV(registry(L));
+-  GCstr *kstr = lj_str_newz(L, tname);
++  GCstr *kstr = camp_api_namez(L, tname);
+   cTValue *tv = lj_tab_getstr(regt, kstr);
+   if (tv != NULL) {
+     Node *n = (Node *)(void *)(uintptr_t)tv;
+     if (n != &G(L)->nilnode) {
+@@ -1612,9 +1664,9 @@ static LJ_AINLINE void *api_testudata(lua_State *L, int idx, const char *tname)
+ {
+   cTValue *o = index2adr(L, idx);
+   if (tvisudata(o)) {
+     GCudata *ud = udataV(o);
+-    cTValue *tv = lj_tab_getstr(tabV(registry(L)), lj_str_newz(L, tname));
++    cTValue *tv = lj_tab_getstr(tabV(registry(L)), camp_api_namez(L, tname));
+     if (tv && tvistab(tv) && tabV(tv) == tabref(ud->metatable))
+       return uddata(ud);
+   }
+   return NULL;  /* value is not a userdata with a metatable */
+@@ -1661,9 +1713,9 @@ LUA_API void lua_setfield(lua_State *L, int idx, const char *k)
+   TValue key;
+   cTValue *t = index2adr_check(L, idx);
+   lj_checkapi_slot(1);
+   lj_gc_mark_fin_dirty(G(L));
+-  setstrV(L, &key, lj_str_newz(L, k));
++  setstrV(L, &key, camp_api_namez(L, k));
+   o = lj_meta_tsetv(L, t, &key, L->top-1);
+   if (o) {
+     /* NOBARRIER: lj_meta_tsetv handled the checked table write barrier. */
+     copyTV(L, o, --L->top);
+@@ -2442,9 +2494,9 @@ static void sj_setprotosource(lua_State *L, GCproto *pt, GCstr *s)
+ LUA_API void starvejit_setfuncsource(lua_State *L, int idx, const char *name)
+ {
+   cTValue *o = index2adr(L, idx);
+   if (tvisfunc(o) && isluafunc(funcV(o)) && !islibluafunc(funcV(o)) && name) {
+-    GCstr *s = lj_str_newz(L, name);
++    GCstr *s = camp_api_namez(L, name);
+     sj_setprotosource(L, funcproto(funcV(o)), s);
+   }
+ }
+ 
+@@ -2701,9 +2753,9 @@ LUA_API void starvejit_set_direct_reentry_cb(lua_State *L, SJDirectReentryCB cb)
+ /* -- Generic table gather & child-field probe helpers -------------------- */
+ 
+ static LJ_AINLINE cTValue *sj_tab_rawget_u32(lua_State *L, GCtab *t, uint32_t k)
+ {
+-  if (k < t->asize)
++  if (inarray(t, k))
+     return arrayslot(t, k);
+   if (k <= (uint32_t)INT32_MAX)
+     return lj_tab_getinth(t, (int32_t)k);
+   {
+@@ -2712,8 +2764,11 @@ static LJ_AINLINE cTValue *sj_tab_rawget_u32(lua_State *L, GCtab *t, uint32_t k)
+     return lj_tab_get(L, t, &kv);
+   }
+ }
+ 
++LJ_FUNC void camp_gather_entities(void *, const uint32_t *, uint32_t,
++                                  const void *, uint32_t, const void *, uint32_t);
++
+ LUA_API void starvejit_table_gather_ints(lua_State *L, int src_idx,
+                                          const uint32_t *keys, int n)
+ {
+   cTValue *src_tv;
+@@ -2733,8 +2788,15 @@ LUA_API void starvejit_table_gather_ints(lua_State *L, int src_idx,
+     uint32_t asz = (uint32_t)n;
+     if (asz >= LJ_MAX_ASIZE) asz = LJ_MAX_ASIZE - 1u;
+     out = lj_tab_new_ah(L, asz, 0);
+   }
++#if LJ_GC64 && LJ_TARGET_X64
++  LJ_STATIC_ASSERT(sizeof(Node) == 24 && offsetof(Node, key) == 8 && offsetof(Node, next) == 16);
++  if (n >= 8 && src->hmask >= 15u && (uint32_t)n < out->asize) {
++    camp_gather_entities(arrayslot(out, 1), keys, (uint32_t)n,
++                         tvref(src->array), src->asize, noderef(src->node), src->hmask);
++  } else
++#endif
+   for (i = 0; i < n; i++) {
+     cTValue *v = sj_tab_rawget_u32(L, src, keys[i]);
+     if (v && !tvisnil(v)) {
+       uint32_t dst_idx = (uint32_t)i + 1u;
+@@ -2850,16 +2912,16 @@ LUA_API int starvejit_has_child_field_ex(lua_State *L, int map_idx,
+   if (!L || !field) return 1;
+   g = G(L);
+   mm_idx = mmname_str(g, MM_index);
+   mm_mt = mmname_str(g, MM_metatable);
+-  s_field = lj_str_newz(L, field);
+-  s_child = child_table ? lj_str_newz(L, child_table) : NULL;
++  s_field = camp_api_namez(L, field);
++  s_child = child_table ? camp_api_namez(L, child_table) : NULL;
+ 
+   if (prop_index_fn_idx != 0 && prop_store_key != NULL) {
+     cTValue *pfn_tv = index2adr(L, prop_index_fn_idx);
+     if (tvisfunc(pfn_tv) && isluafunc(funcV(pfn_tv))) {
+       prop_fn = funcV(pfn_tv);
+-      s_pstore = lj_str_newz(L, prop_store_key);
++      s_pstore = camp_api_namez(L, prop_store_key);
+     }
+   }
+ 
+   map_tv = index2adr(L, map_idx);
+@@ -2958,9 +3020,9 @@ LUA_API int starvejit_table_has_any_nonzero_field(lua_State *L, int map_idx,
+   t = tabV(t_tv);
+   if (!fields || nfields <= 0) return 0;
+   for (i = 0; i < nfields; i++) {
+     if (fields[i]) {
+-      cTValue *v = lj_tab_getstr(t, lj_str_newz(L, fields[i]));
++      cTValue *v = lj_tab_getstr(t, camp_api_namez(L, fields[i]));
+       if (v && !tvisnil(v))
+         return 1;
+     }
+   }
+@@ -2984,9 +3046,9 @@ LUA_API int starvejit_table_subtable_empty(lua_State *L, int map_idx,
+   if (!tvistab(map_tv)) return -1;
+   t_tv = sj_tab_rawget_u32(L, tabV(map_tv), key);
+   if (!t_tv || !tvistab(t_tv)) return -1;
+   t = tabV(t_tv);
+-  sub_tv = lj_tab_getstr(t, lj_str_newz(L, subtable_field));
++  sub_tv = lj_tab_getstr(t, camp_api_namez(L, subtable_field));
+   if (!sub_tv || tvisnil(sub_tv)) return 1;
+   if (!tvistab(sub_tv)) return 0;
+   sub = tabV(sub_tv);
+ #if LJ_GC64
+@@ -3037,14 +3099,14 @@ LUA_API int starvejit_table_nested_has_key(lua_State *L, int map_idx,
+   if (!tvistab(map_tv)) return 1;
+   t_tv = sj_tab_rawget_u32(L, tabV(map_tv), key);
+   if (!t_tv || !tvistab(t_tv)) return 0;
+   t = tabV(t_tv);
+-  sub_tv = lj_tab_getstr(t, lj_str_newz(L, subtable_field));
++  sub_tv = lj_tab_getstr(t, camp_api_namez(L, subtable_field));
+   if (!sub_tv || tvisnil(sub_tv)) return 0;
+   if (!tvistab(sub_tv)) return 1;
+   sub = tabV(sub_tv);
+   if (tabref(sub->metatable) != NULL) return 1;
+-  val_tv = lj_tab_getstr(sub, lj_str_newz(L, nested_key));
++  val_tv = lj_tab_getstr(sub, camp_api_namez(L, nested_key));
+   return (val_tv && !tvisnil(val_tv)) ? 1 : 0;
+ }
+ 
+ /* Direct non-throwing userdata allocation with registry metatable ref.
+@@ -3095,22 +3157,51 @@ LUA_API void *starvejit_newuserdata_mt_push(lua_State *L, size_t sz, int mt_ref)
+ #define SJ_COMP_MT_UNSAFE 2u
+ #define SJ_COMP_MT_PROP   3u
+ #endif
+ 
+-static int sj_check_one_comp_no_field(cTValue *elem, GCstr *s_field,
++/* The common case is a direct hit or an impossible key. Compare the
++** complete interned key along the collision chain. Delegate shapes to the VM.
++** No receiver, result or absence is retained across entity updates. */
++static LJ_AINLINE cTValue *camp_live_field(GCtab *t, GCstr *s, uint32_t bit)
++{
++  Node *node;
++  if (!(t->sj_str_bloom & bit)) return NULL;
++  if (sj_tab_is_shaped(t)) {
++    int32_t slot = sj_shape_find_slot(sj_tab_shape(t), s);
++    return slot >= 0 ? &tvref(t->array)[slot] : NULL;
++  }
++  node = hashstr(t, s);
++  do {
++    if (node->key.u64 == (((uint64_t)LJ_TSTR << 47) | (uintptr_t)s))
++      return &node->val;
++  } while ((node = nextnode(node)));
++  return NULL;
++}
++
++static LJ_AINLINE cTValue *camp_event_field(GCtab *t, GCstr *s)
++{
++  return s ? camp_live_field(t, s, 1u << (s->sid & 31u)) : NULL;
++}
++
++static LJ_AINLINE int camp_has_field(GCtab *t, GCstr *s, uint32_t bit)
++{
++  cTValue *v;
++  v = camp_live_field(t, s, bit);
++  return v && !tvisnil(v);
++}
++
++static int sj_check_one_comp_no_field(cTValue *elem, GCstr *s_field, uint32_t bit,
+                                       GCstr *s_under, GCstr *mm_idx,
+                                       GCstr *mm_mt,
+                                       const void *class_idx_fn,
+                                       const void **mt_ptrs, uint8_t *mt_states,
+                                       uint32_t mt_mask)
+ {
+   GCtab *comp, *mt;
+-  cTValue *v;
+   if (!tvistab(elem))
+     return 0;
+   comp = tabV(elem);
+-  v = lj_tab_getstr(comp, s_field);
+-  if (v && !tvisnil(v))
++  if (camp_has_field(comp, s_field, bit))
+     return 0;
+   mt = tabref(comp->metatable);
+   if (mt != NULL) {
+     uint8_t st = 0u;
+@@ -3120,8 +3211,21 @@ static int sj_check_one_comp_no_field(cTValue *elem, GCstr *s_field,
+       slot = (uint32_t)((((uintptr_t)mt >> 4) ^ ((uintptr_t)mt >> 12)) & mt_mask);
+       if (mt_ptrs[slot] == (const void *)mt && mt_states[slot] != 0u)
+         st = mt_states[slot];
+     }
++    if (!st && (mt->nomm & SJ_TAB_SELFIDX_BIT)) {
++      GCtab *parent = tabref(mt->metatable);
++      if (!parent || (parent->nomm & (1u << MM_index))) {
++        /* Only the live class field remains to check. Keep this result
++        ** within the caller's scan, as in the general path below. */
++        st = camp_has_field(mt, s_field, bit) ? SJ_COMP_MT_UNSAFE : SJ_COMP_MT_SAFE;
++        if (use_cache) {
++          mt_ptrs[slot] = (const void *)mt;
++          mt_states[slot] = st;
++        }
++        return st == SJ_COMP_MT_SAFE;
++      }
++    }
+     if (st == 0u) {
+       cTValue *idx_tv = lj_tab_getstr(mt, mm_idx);
+       st = SJ_COMP_MT_UNSAFE;
+       if (!idx_tv || tvisnil(idx_tv)) {
+@@ -3157,22 +3261,36 @@ static int sj_check_one_comp_no_field(cTValue *elem, GCstr *s_field,
+       return 0;
+     if (st == SJ_COMP_MT_PROP) {
+       cTValue *utv = lj_tab_getstr(comp, s_under);
+       GCtab *ut;
+-      cTValue *uv;
+       if (!utv || !tvistab(utv))
+         return -1;
+       ut = tabV(utv);
+       if (tabref(ut->metatable) != NULL)
+         return 0;
+-      uv = lj_tab_getstr(ut, s_field);
+-      if (uv && !tvisnil(uv))
++      if (camp_has_field(ut, s_field, bit))
+         return 0;
+     }
+   }
+   return 1;
+ }
+ 
++LJ_FUNC uint32_t camp_component_candidates(const void *, uint32_t, size_t,
++                      uint32_t, const void **, const uint8_t *, uint32_t);
++
++static LJ_AINLINE GCstr *camp_component_name(lua_State *L, uint32_t id,
++                                              const char *name, size_t len)
++{
++  global_State *g = G(L);
++  GCstr **slot = &G2GG(g)->camp_events[id];
++  GCstr *s = *slot;
++  if (LJ_LIKELY(s && !isdead(g, obj2gco(s)))) return s;
++  s = camp_api_name(L, name, len);
++  s->hashalg |= (uint8_t)CAMP_STR_EVENT_NAME;
++  *slot = s;
++  return s;
++}
++
+ /* Direct GCtab* scan verifying inst.components has no field_name (with
+ ** caller-supplied per-metatable direct-mapped cache).
+ ** Returns: 1 = proven absent, 0 = present/indeterminate, -1 = fallback.
+ */
+@@ -3188,9 +3306,9 @@ LUA_API int starvejit_check_components_no_field(lua_State *L, int ents_idx,
+   global_State *g;
+   cTValue *map_tv, *inst_tv, *comps_tv;
+   GCtab *inst, *comps;
+   GCstr *s_comps, *s_field, *s_under, *mm_idx, *mm_mt;
+-  uint32_t i, asize, hmask;
++  uint32_t i, asize, hmask, bit;
+ 
+   if (LJ_UNLIKELY(!L || !field_name))
+     return -1;
+   map_tv = index2adr(L, ents_idx);
+@@ -3200,10 +3318,10 @@ LUA_API int starvejit_check_components_no_field(lua_State *L, int ents_idx,
+   if (!inst_tv || !tvistab(inst_tv))
+     return -1;
+   inst = tabV(inst_tv);
+ 
+-  s_comps = lj_str_new(L, "components", 10);
+-  comps_tv = lj_tab_getstr(inst, s_comps);
++  s_comps = camp_component_name(L, 8, "components", 10);
++  comps_tv = camp_event_field(inst, s_comps);
+   if (!comps_tv || tvisnil(comps_tv))
+     return tabref(inst->metatable) == NULL ? 1 : -1;
+   if (!tvistab(comps_tv))
+     return -1;
+@@ -3211,58 +3329,71 @@ LUA_API int starvejit_check_components_no_field(lua_State *L, int ents_idx,
+   if (tabref(comps->metatable) != NULL)
+     return -1;
+ 
+   g = G(L);
+-  s_field = lj_str_new(L, field_name, field_len);
+-  s_under = lj_str_new(L, "_", 1);
++  s_field = camp_api_name(L, field_name, field_len);
++  bit = 1u << (s_field->sid & 31u);
++  s_under = camp_component_name(L, 9, "_", 1);
+   mm_idx = mmname_str(g, MM_index);
+   mm_mt = mmname_str(g, MM_metatable);
+ 
+   asize = comps->asize;
+-#if LJ_GC64
+-  if (sj_tab_is_shaped(comps)) {
+-    SJShape *sh = sj_tab_shape(comps);
+-    const TValue *slots = tvref(comps->array);
+-    for (i = 0; i < sh->nkeys; i++) {
+-      if (!tvisnil(&slots[i])) {
+-        int r = sj_check_one_comp_no_field(&slots[i], s_field, s_under, mm_idx,
+-                                           mm_mt, class_idx_fn, mt_ptrs,
+-                                           mt_states, mt_mask);
+-        if (r <= 0)
+-          return r;
+-      }
+-    }
+-    return 1;
+-  }
+-#endif
+-  if (asize > 0) {
+-    const TValue *arr = tvref(comps->array);
+-    for (i = 0; i < asize; i++) {
+-      if (!tvisnil(&arr[i])) {
+-        int r = sj_check_one_comp_no_field(&arr[i], s_field, s_under, mm_idx,
+-                                           mm_mt, class_idx_fn, mt_ptrs,
+-                                           mt_states, mt_mask);
+-        if (r <= 0)
+-          return r;
+-      }
+-    }
+-  }
+   hmask = comps->hmask;
+-  if (hmask > 0) {
+-    const Node *node = noderef(comps->node);
+-    for (i = 0; i <= hmask; i++) {
+-      if (!tvisnil(&node[i].val)) {
+-        int r = sj_check_one_comp_no_field(&node[i].val, s_field, s_under, mm_idx,
+-                                           mm_mt, class_idx_fn, mt_ptrs,
+-                                           mt_states, mt_mask);
+-        if (r <= 0)
+-          return r;
++  LJ_STATIC_ASSERT(LJ_TTAB == ~11u && SJ_COMP_MT_SAFE == 1u && sizeof(TValue) == 8);
++  LJ_STATIC_ASSERT(offsetof(GCtab, metatable) == 32 && offsetof(GCtab, sj_str_bloom) == 60);
++  LJ_STATIC_ASSERT(sizeof(Node) == 24 && offsetof(Node, val) == 0);
++  if (sj_tab_is_shaped(comps)) asize = sj_tab_shape(comps)->nkeys;
++  /* Keep visit order and exact checks for all possible matches. */
++  for (i = 0; i < 2u; i++) {
++    uint32_t left = i ? (hmask ? hmask + 1u : 0u) : asize;
++    size_t stride = i ? sizeof(Node) : sizeof(TValue);
++    const char *base = i ? (const char *)noderef(comps->node) :
++                           (const char *)tvref(comps->array);
++    while (left) {
++      uint32_t count = left < 32u ? left : 32u, pending;
++      if (count >= 8u) {
++        pending = camp_component_candidates(base, count, stride / sizeof(TValue),
++                                             bit, mt_ptrs, mt_states, mt_mask);
++      } else {
++        pending = (1u << count) - 1u;
+       }
++      while (pending) {
++        const TValue *tv = (const TValue *)(base + lj_ffs(pending) * stride);
++        pending &= pending - 1u;
++        if (!tvisnil(tv)) {
++          int r = sj_check_one_comp_no_field(tv, s_field, bit, s_under, mm_idx,
++                                             mm_mt, class_idx_fn, mt_ptrs,
++                                             mt_states, mt_mask);
++          if (r <= 0) return r;
++        }
++      }
++      left -= count;
++      base += count * stride;
+     }
+   }
+   return 1;
+ }
+ 
++/* Each slot has exactly one spelling. Only cache the interned name;
++** all callbacks, instance fields and listener tables are read afresh. */
++#define CAMP_EVENT_NAMES(X) \
++  X(PushEvent, 0) X(PushEvent_Internal, 1) X(sg, 2) X(events, 3) \
++  X(IsListeningForEvent, 4) X(currentstate, 5) X(brain, 6) X(event_listeners, 7)
++#define CAMP_EVENT_ACCESSOR(word, n) \
++static LJ_AINLINE GCstr *camp_event_##word(lua_State *L) \
++{ \
++  global_State *g = G(L); \
++  GCstr **slot = &G2GG(g)->camp_events[n]; \
++  GCstr *s = *slot; \
++  if (LJ_LIKELY(s && !isdead(g, obj2gco(s)))) return s; \
++  s = lj_str_find_interned(L, #word, sizeof(#word) - 1u); \
++  if (s) { s->hashalg |= (uint8_t)CAMP_STR_EVENT_NAME; *slot = s; } \
++  return s; \
++}
++CAMP_EVENT_NAMES(CAMP_EVENT_ACCESSOR)
++#undef CAMP_EVENT_ACCESSOR
++#undef CAMP_EVENT_NAMES
++
+ static int sj_tab_is_completely_empty(const GCtab *t)
+ {
+   uint32_t i, asize = t->asize, hmask = t->hmask;
+ #if LJ_GC64
+@@ -3346,8 +3477,9 @@ LUA_API int starvejit_filter_dirty_events_ex(lua_State *L, int ents_idx,
+   global_State *g;
+   cTValue *map_tv, *inst_tv, *tv;
+   GCtab *inst;
+   GCtab *el = NULL, *cs_ev = NULL, *sg_ev = NULL, *br_ev = NULL;
++  uint32_t possible;
+   GCstr *s_pe, *s_pe_int, *s_sg, *s_br, *s_el, *s_ev, *mm_idx;
+   size_t i;
+ 
+   if (ev_count > 0 && skip_mask)
+@@ -3365,37 +3497,37 @@ LUA_API int starvejit_filter_dirty_events_ex(lua_State *L, int ents_idx,
+       (const void *)tabref(inst->metatable) != expected_es_mt)
+     return 0;
+   g = G(L);
+ 
+-  s_pe = lj_str_find_interned(L, "PushEvent", 9);
+-  tv = s_pe ? lj_tab_getstr(inst, s_pe) : NULL;
++  s_pe = camp_event_PushEvent(L);
++  tv = camp_event_field(inst, s_pe);
+   if (tv && !tvisnil(tv))
+     return 0;
+ 
+-  s_pe_int = lj_str_find_interned(L, "PushEvent_Internal", 18);
+-  tv = s_pe_int ? lj_tab_getstr(inst, s_pe_int) : NULL;
++  s_pe_int = camp_event_PushEvent_Internal(L);
++  tv = camp_event_field(inst, s_pe_int);
+   if (tv && !tvisnil(tv))
+     return 0;
+ 
+   mm_idx = mmname_str(g, MM_index);
+-  s_sg = lj_str_find_interned(L, "sg", 2);
+-  s_ev = lj_str_find_interned(L, "events", 6);
++  s_sg = camp_event_sg(L);
++  s_ev = camp_event_events(L);
+ 
+   /* 1. Validate inst.sg if truthy. */
+-  tv = s_sg ? lj_tab_getstr(inst, s_sg) : NULL;
++  tv = camp_event_field(inst, s_sg);
+   if (tv && tvistruecond(tv)) {
+     GCtab *sg, *cs, *sgdef;
+     GCstr *s_islist, *s_cs;
+     cTValue *v;
+     int raw_nil, raw_stock;
+     if (!sg_brain_ok || !tvistab(tv) || !s_ev)
+       return 0;
+     sg = tabV(tv);
+-    v = s_pe ? lj_tab_getstr(sg, s_pe) : NULL;
++    v = camp_event_field(sg, s_pe);
+     if (v && !tvisnil(v))
+       return 0;
+-    s_islist = lj_str_find_interned(L, "IsListeningForEvent", 19);
+-    v = s_islist ? lj_tab_getstr(sg, s_islist) : NULL;
++    s_islist = camp_event_IsListeningForEvent(L);
++    v = camp_event_field(sg, s_islist);
+     raw_nil = (!v || tvisnil(v));
+     raw_stock = (!raw_nil && stock_sg_islist_fn != NULL && tvisfunc(v) &&
+                  (const void *)funcV(v) == stock_sg_islist_fn);
+     if (!raw_stock) {
+@@ -3415,10 +3547,10 @@ LUA_API int starvejit_filter_dirty_events_ex(lua_State *L, int ents_idx,
+             (const void *)funcV(fn_tv) != stock_sg_islist_fn)
+           return 0;
+       }
+     }
+-    s_cs = lj_str_find_interned(L, "currentstate", 12);
+-    v = s_cs ? lj_tab_getstr(sg, s_cs) : NULL;
++    s_cs = camp_event_currentstate(L);
++    v = camp_event_field(sg, s_cs);
+     if (!v || !tvistab(v))
+       return 0;
+     cs = tabV(v);
+     v = lj_tab_getstr(cs, s_ev);
+@@ -3436,18 +3568,18 @@ LUA_API int starvejit_filter_dirty_events_ex(lua_State *L, int ents_idx,
+     sg_ev = tabV(v);
+   }
+ 
+   /* 2. Validate inst.brain if truthy. */
+-  s_br = lj_str_find_interned(L, "brain", 5);
+-  tv = s_br ? lj_tab_getstr(inst, s_br) : NULL;
++  s_br = camp_event_brain(L);
++  tv = camp_event_field(inst, s_br);
+   if (tv && tvistruecond(tv)) {
+     GCtab *br;
+     cTValue *v;
+     int raw_nil, raw_stock;
+     if (!sg_brain_ok || !tvistab(tv) || !s_ev)
+       return 0;
+     br = tabV(tv);
+-    v = s_pe ? lj_tab_getstr(br, s_pe) : NULL;
++    v = camp_event_field(br, s_pe);
+     raw_nil = (!v || tvisnil(v));
+     raw_stock = (!raw_nil && stock_brain_push_fn != NULL && tvisfunc(v) &&
+                  (const void *)funcV(v) == stock_brain_push_fn);
+     if (!raw_stock) {
+@@ -3492,10 +3624,10 @@ LUA_API int starvejit_filter_dirty_events_ex(lua_State *L, int ents_idx,
+     br_ev = tabV(v);
+   }
+ 
+   /* 3. Extract inst.event_listeners (nil/false or plain table). */
+-  s_el = lj_str_find_interned(L, "event_listeners", 15);
+-  tv = s_el ? lj_tab_getstr(inst, s_el) : NULL;
++  s_el = camp_event_event_listeners(L);
++  tv = camp_event_field(inst, s_el);
+   if (tv && tvistruecond(tv)) {
+     if (!tvistab(tv) || tabref(tabV(tv)->metatable) != NULL)
+       return 0;
+     el = tabV(tv);
+@@ -3509,31 +3641,42 @@ LUA_API int starvejit_filter_dirty_events_ex(lua_State *L, int ents_idx,
+       return 0;
+     return 1;
+   }
+ 
++  /* All four sources have passed the stock-method/metatable checks.
++  ** No Lua code runs during this batch. Combine the current string-key
++  ** filters once. A positive bit is never sufficient to skip delivery. */
++  possible = (el ? el->sj_str_bloom : 0u) | (cs_ev ? cs_ev->sj_str_bloom : 0u) |
++             (sg_ev ? sg_ev->sj_str_bloom : 0u) | (br_ev ? br_ev->sj_str_bloom : 0u);
++  if (!possible) {
++    for (i = 0; i < ev_count; i++) skip_mask[i] = ev_ptrs[i] != NULL;
++    return 1;
++  }
++
+   /* 4. Per-event exact listener check (uninterned event => 0 listeners). */
+   for (i = 0; i < ev_count; i++) {
+     const char *ep = ev_ptrs[i];
+     GCstr *sev;
+     size_t elen;
+     cTValue *v;
++    uint32_t bit;
+     if (!ep) {
+       skip_mask[i] = 0;
+       continue;
+     }
+     elen = ev_lens ? (size_t)ev_lens[i] : strlen(ep);
+     sev = lj_str_find_interned(L, ep, elen);
+-    if (!sev) {
++    if (!sev || !(possible & (bit = 1u << (sev->sid & 31u)))) {
+       skip_mask[i] = 1;
+       continue;
+     }
+-    if (el && (v = lj_tab_getstr(el, sev)) != NULL && tvistruecond(v))
++    if (el && (v = camp_live_field(el, sev, bit)) != NULL && tvistruecond(v))
+       continue;
+-    if (cs_ev && (v = lj_tab_getstr(cs_ev, sev)) != NULL && !tvisnil(v))
++    if (cs_ev && (v = camp_live_field(cs_ev, sev, bit)) != NULL && !tvisnil(v))
+       continue;
+-    if (sg_ev && (v = lj_tab_getstr(sg_ev, sev)) != NULL && !tvisnil(v))
++    if (sg_ev && (v = camp_live_field(sg_ev, sev, bit)) != NULL && !tvisnil(v))
+       continue;
+-    if (br_ev && (v = lj_tab_getstr(br_ev, sev)) != NULL && tvistruecond(v))
++    if (br_ev && (v = camp_live_field(br_ev, sev, bit)) != NULL && tvistruecond(v))
+       continue;
+     skip_mask[i] = 1;
+   }
+   return 1;
+diff --git a/vm/src/lj_asm_x86.h b/vm/src/lj_asm_x86.h
+index 65e9720181a242fc45c98f623adcfd07ad38abe2..8ab114308582b033cef9cb996c7a1d232f0a4bea 100644
+--- a/vm/src/lj_asm_x86.h
++++ b/vm/src/lj_asm_x86.h
+@@ -1433,9 +1433,9 @@ static void asm_href(ASMState *as, IRIns *ir, IROp merge)
+ #endif
+ #if defined(STARVEJIT) && LJ_GC64
+   MCLabel l_niltv;
+   int sj_may_be_shaped = 0;
+-  if (irt_isstr(kt) && !J2G(as->J)->sj_no_shape) {
++  if (irt_isstr(kt) && J2G(as->J)->sj_no_shape != 1u) {
+     IRIns *irtab = IR(ir->op1);
+     if (irref_isk(ir->op1)) {
+       sj_may_be_shaped = sj_tab_is_shaped(ir_ktab(irtab));
+     } else if ((irtab->o == IR_FLOAD && irtab->op2 == IRFL_TAB_META) ||
+diff --git a/vm/src/lj_dispatch.h b/vm/src/lj_dispatch.h
+index dfcb1f682e81a7bf24cd2032460872033c25a4c5..e95f7882413d897dbe84e44c384001b4d6d4fb8f 100644
+--- a/vm/src/lj_dispatch.h
++++ b/vm/src/lj_dispatch.h
+@@ -87,8 +87,14 @@ typedef uint16_t HotCount;
+ #define GG_LEN_SDISP	BC_FUNCF
+ #define GG_LEN_DISP	(GG_LEN_DDISP + GG_LEN_SDISP)
+ 
+ #ifdef SJ_USE_SLAB
++#define CAMP_HAS_PARKED_SLAB 1
++typedef struct CampFreeRun {
++  struct CampFreeRun *next;
++  char *end;
++} CampFreeRun;
++LJ_STATIC_ASSERT(sizeof(CampFreeRun) == 16);
+ #if LJ_TARGET_LINUX
+ typedef struct SJSlabSuper {
+   struct SJSlabSuper *next;
+   void *base;
+@@ -135,9 +141,9 @@ typedef struct GG_State {
+   BCIns bcff[GG_NUM_ASMFF];		/* Bytecode for ASM fast functions. */
+ #ifdef SJ_USE_SLAB
+   /* Cold chunk lists live after bcff to keep GG_State.J well within the
+   ** 10-bit lj_ir_ggfload FOLD key limit (4092B). */
+-  SJSlabChunk *sj_slab_chunks[SJ_SLAB_NCLASSES];
++  SJSlabChunk *sj_slab_chunks[SJ_SLAB_HOT_CLASSES];
+ #if LJ_TARGET_LINUX
+   void *sj_slab_res_free;          /* Pre-faulted 64 KB block freelist. */
+   uint32_t sj_slab_res_avail;      /* Free 64 KB blocks currently in reserve. */
+   uint32_t sj_slab_res_total;      /* Total 64 KB blocks across superblocks. */
+@@ -174,8 +180,40 @@ typedef struct GG_State {
+   SJDeferredStackEntry sj_def_stacks[8];
+   SJDeferredStack *sj_def_stack_ovf;
+   SJDeferredStack *sj_def_stack_ovf_tail;
+ #endif
++#ifdef SJ_USE_SLAB
++  /* Keep new size classes out of the fixed JIT/dispatch offset range.
++  ** No offsets of existing fields in global_State or GG_State change. */
++  SJSlabBin camp_bins[SJ_SLAB_NCLASSES - SJ_SLAB_HOT_CLASSES];
++  SJSlabChunk *camp_chunks[SJ_SLAB_NCLASSES - SJ_SLAB_HOT_CLASSES];
++  void *camp_cold;  /* Uncommitted or returned reserve blocks. */
++  uint32_t camp_cold_count;
++  uint32_t camp_trim_cursor;
++  uint32_t camp_idle_ticks;
++  uint32_t camp_demand;
++  uint32_t camp_warm_goal;
++  /* Slot+1 only. No C string address, Lua object or table is retained. */
++  uint32_t camp_fields[128];
++  /* Weak, per-VM hints only. Cleared before a string is released. */
++  GCstr *camp_names[256];
++  GCstr *camp_events[10]; /* Fixed literal per slot. No dynamic keys. */
++  /* Dense, unique shape roots stored after the growable shape index. */
++  GCstr **camp_shape_roots;
++  uint32_t camp_root_count;
++  /* Only the first slot of each contiguous cold run holds metadata. */
++  CampFreeRun *camp_runs[SJ_SLAB_NCLASSES];
++  uint32_t camp_parked[SJ_SLAB_NCLASSES];
++  /* Per-state simulation intervals. Only the panel's occupied-world
++  ** window arms this. Never store a player or game object here. */
++  uint32_t camp_timing, camp_steps, camp_long, camp_severe;
++  uint64_t camp_last_ns, camp_peak_ns, camp_span_ns;
++  uint32_t camp_str_grow, camp_str_shrink;
++  SJTNewFB camp_ctor_fb[6]; /* Immutable inline capacities for trace allocation. */
++  uint32_t camp_dynamic_nodes;
++  uintptr_t camp_bases[64];
++  uint64_t camp_growth[4096]; /* Hashes and saturating counters only. */
++#endif
+ } GG_State;
+ 
+ #if defined(STARVEJIT) && LJ_HASJIT
+ /* Guard against global_State growth pushing J.ksimd past lj_ir_ggfload's 10-bit FOLD key limit. */
+@@ -200,8 +238,54 @@ LJ_STATIC_ASSERT(offsetof(GG_State, J.ksimd) + sizeof(((GG_State *)0)->J.ksimd)
+   (gg)->hotcount[(u32ptr(pc)>>2) & (HOTCOUNT_SIZE-1)]
+ #define hotcount_set(gg, pc, val) \
+   (hotcount_get((gg), (pc)) = (HotCount)(val))
+ 
++/* Keep the on-heap GCstr ABI, deterministic string IDs and the original
++** secondary-chain flag. Region zero represents low memory and NULL.
++** Entries are registered only before publishing new interned strings.
++** GC/rehash can therefore encode every existing address without allocation. */
++LJ_FUNC uint32_t camp_region(uintptr_t *, uintptr_t, uint32_t);
++LJ_FUNC void camp_widen_heads(uintptr_t *, const uint32_t *, size_t, const uintptr_t *);
++
++static LJ_AINLINE uint32_t camp_region_index(global_State *g, uintptr_t u, uint32_t add)
++{
++  uintptr_t *bases = G2GG(g)->camp_bases;
++  uintptr_t base = u & ~(uintptr_t)0xfffffffu;
++  uint32_t pos = (uint32_t)(base >> 28) & 63u;
++  if (LJ_LIKELY(bases[pos] == base)) return pos;
++  return camp_region(bases, base, add);
++}
++
++static LJ_AINLINE CampStrHead *camp_cell(global_State *g, CampStrHead *tab, MSize i)
++{
++  return tab + ((size_t)i << g->str.camp_wide);
++}
++
++static LJ_AINLINE uintptr_t camp_head_load(global_State *g, const CampStrHead *p)
++{
++  uintptr_t u;
++  if (LJ_UNLIKELY(g->str.camp_wide)) {
++    memcpy(&u, p, sizeof(u));
++    return u;
++  }
++  u = *p;
++  return G2GG(g)->camp_bases[u >> 26] | ((u & 0x03fffffeu) << 2) | (u & 1u);
++}
++
++static LJ_AINLINE void camp_head_save(global_State *g, CampStrHead *p, uintptr_t u)
++{
++  if (LJ_UNLIKELY(g->str.camp_wide)) {
++    memcpy(p, &u, sizeof(u));
++  } else {
++    uint32_t pos = camp_region_index(g, u, 0);
++    lj_assertG(pos < 64 && !(u & 6), "unregistered string region");
++    *p = (pos << 26) | ((uint32_t)(u >> 2) & 0x03fffffeu) | (uint32_t)(u & 1u);
++  }
++}
++
++#define camp_head(tab,i) camp_head_load(g, camp_cell(g, (tab), (i)))
++#define camp_sethead(tab,i,u) camp_head_save(g, camp_cell(g, (tab), (i)), (uintptr_t)(u))
++
+ /* Dispatch table management. */
+ LJ_FUNC void lj_dispatch_init(GG_State *GG);
+ #if LJ_HASJIT
+ LJ_FUNC void lj_dispatch_init_hotcount(global_State *g);
+diff --git a/vm/src/lj_ffrecord.c b/vm/src/lj_ffrecord.c
+index e26cf81b08d08963933fdf9e490911785f1106f2..7442f4f10f42fe4e4c5bdf8a15e20bb8b0d3e4f5 100644
+--- a/vm/src/lj_ffrecord.c
++++ b/vm/src/lj_ffrecord.c
+@@ -2223,9 +2223,9 @@ static void LJ_FASTCALL recff_setmetatable(jit_State *J, RecordFFData *rd)
+       int fresh_empty = 0;
+       uint32_t need_mt_flags = SJ_TAB_EVER_MT;
+       if (!(mtab->sj_fb_voted & SJ_TAB_EVER_MT))
+         sj_tab_mark_ever_mt(J2G(J), mtab);
+-      if (!J2G(J)->sj_no_shape) {
++      if (J2G(J)->sj_no_shape != 1u) {
+         if ((mtab->sj_fb_voted & (SJ_TAB_EVER_MT | SJ_TAB_NO_WEAK_MT)) ==
+             (SJ_TAB_EVER_MT | SJ_TAB_NO_WEAK_MT)) {
+           /* R34A: Fold sticky SJ_TAB_NO_WEAK_MT into existing IRFL_TAB_SJFLAGS check
+           ** (0 extra IR, immune to function Comp:Method() zeroing mtab->nomm!). */
+@@ -2799,9 +2799,9 @@ static void LJ_FASTCALL recff_next(jit_State *J, RecordFFData *rd)
+               TRef tr_hmask = emitir(IRTI(IR_FLOAD), tab, IRFL_TAB_HMASK);
+               emitir(IRTGI(IR_EQ), tr_asize, lj_ir_kint(J, (int32_t)t->asize));
+               emitir(IRTGI(IR_EQ), tr_hmask, lj_ir_kint(J, 0));
+ #if LJ_GC64
+-              if (!J2G(J)->sj_no_shape) {
++              if (J2G(J)->sj_no_shape != 1u) {
+                 TRef tr_bloom = emitir(IRTI(IR_FLOAD), tab, IRFL_TAB_BLOOM);
+                 emitir(IRTGI(IR_EQ), tr_bloom, lj_ir_kint(J, 0));
+               }
+ #endif
+diff --git a/vm/src/lj_gc.c b/vm/src/lj_gc.c
+index 67fdc7c62544489f868bf0610205d037362a512a..d3efccb7161cae75536fa2cbdd85b6e986a303d3 100644
+--- a/vm/src/lj_gc.c
++++ b/vm/src/lj_gc.c
+@@ -70,8 +70,16 @@
+ #ifdef SJ_VERIFIER
+ #include "sj_gc_verify.h"
+ #endif
+ 
++/* The native helper is compiled for this VM's GC64 tag range only. */
++LJ_STATIC_ASSERT(LJ_GC64 && sizeof(TValue) == 8 && LJ_TUDATA == ~12u &&
++                 LJ_TSTR == ~4u && LJ_TISGCV == ~3u && LJ_TNUMX == ~13u);
++LJ_FUNC uint32_t camp_plain_prefix(const void *values, uint32_t n);
++LJ_FUNC uint32_t camp_reference_bits(const void *values);
++LJ_FUNC uint32_t camp_dirty_mask(const uint32_t *words);
++static void camp_idle_reclaim(global_State *g);
++
+ /* -- Mark phase ---------------------------------------------------------- */
+ 
+ /* Mark a TValue (if needed). */
+ #define gc_marktv(g, tv) \
+@@ -167,22 +175,13 @@ static void gc_mark_gcroot(global_State *g)
+     }
+   }
+   {
+     GG_State *GG = G2GG(g);
+-    if (GG->sj_shapes) {
+-      uint32_t j, n = GG->sj_shape_count;
+-      for (j = 1u; j <= n; j++) {
+-        SJShape *sh = GG->sj_shapes[j];
+-        uint32_t k;
+-        if (!sh) continue;
+-        for (k = 0; k < sh->nkeys; k++)
+-          gc_mark_str(sh->keys[k]);
+-        for (k = 0; k < sh->trans_cap; k++) {
+-          if (sh->trans[k].key)
+-            gc_mark_str(sh->trans[k].key);
+-        }
+-      }
+-    }
++    /* Every root, prefix and outgoing key is interned in this VM.
++    ** Mark the exact same set once, in a contiguous traversal. */
++    uint32_t j;
++    for (j = 0; j < GG->camp_root_count; j++)
++      gc_mark_str(GG->camp_shape_roots[j]);
+   }
+ #endif
+ #if LJ_HASFFI
+   if (ctype_ctsG(g) && ctype_ctsG(g)->miscmap)
+@@ -384,26 +383,46 @@ static int gc_traverse_tab(global_State *g, GCtab *t)
+       uint32_t nk = sh->nkeys;
+       if (nk > 0) {
+         TValue *tv = tvref(t->array);
+         TValue *tvend = tv + nk;
+-        do {
+-          /* Shape keys are rooted. Only rebuild their layout on major GC. */
+-          if (tvisnil(tv) && retire && !(g->gc.genflags & LJ_GC_GEN_ACTIVE) &&
+-              sj_tab_unshape_nothrow(mainthread(g), t))
+-            goto hash;
+-          gc_marktv(g, tv);
+-        } while (++tv < tvend);
++        /* Mark values in slot order. During a minor traversal there is
++        ** no retirement, so avoid testing nil and GC mode for each slot. */
++        if (retire && !(g->gc.genflags & LJ_GC_GEN_ACTIVE)) {
++          do {
++            if (tvisnil(tv) && sj_tab_unshape_nothrow(mainthread(g), t)) goto hash;
++            gc_marktv(g, tv);
++          } while (++tv < tvend);
++        } else {
++          do { gc_marktv(g, tv); } while (++tv < tvend);
++        }
+       }
+       return 0;
+     }
+ #endif
+     MSize asize = t->asize;
+     if (asize > 0) {
+       TValue *tv = tvref(t->array);
+       TValue *tvend = tv + asize;
+-      do {
+-	gc_marktv(g, tv);
+-      } while (++tv < tvend);
++      /* Skip a plain prefix, then handle sparse references throughout
++      ** mixed arrays. Dense blocks resume the original sequential loop.
++      ** In either case visit references in their original order. */
++      if (asize >= 32) tv += camp_plain_prefix(tv, asize);
++      if (tvend - tv >= 64) {
++        do {
++          uint32_t mask = camp_reference_bits(tv);
++          if (LJ_UNLIKELY((mask & 0xffu) == 0xffu)) break;
++          while (mask) {
++            TValue *item = tv + lj_ffs(mask);
++            gc_marktv(g, item);
++            mask &= mask - 1u;
++          }
++          tv += 32;
++        } while (tvend - tv >= 32);
++      }
++      while (tv < tvend) {
++        gc_marktv(g, tv);
++        tv++;
++      }
+     }
+ #if defined(STARVEJIT) && LJ_GC64
+   hash:
+ #endif
+@@ -412,10 +431,17 @@ static int gc_traverse_tab(global_State *g, GCtab *t)
+       Node *nend = n + t->hmask + 1;
+       do {
+ 	if (!tvisnil(&n->val)) {
+ 	  lj_assertG(!tvisnil(&n->key), "mark of nil key in non-empty slot");
+-	  gc_marktv(g, &n->key);
+-	  gc_marktv(g, &n->val);
++          /* String keys are leaves. Do not dirty already-marked pages
++          ** for the many instances sharing the same field names. */
++          if (tvisstr(&n->key)) {
++            GCstr *s = strV(&n->key);
++            if (s->marked & LJ_GC_WHITES) gc_mark_str(s);
++          } else {
++            gc_marktv(g, &n->key);
++          }
++          gc_marktv(g, &n->val);
+ 	}
+ #if defined(STARVEJIT) && LJ_GC64
+         /* A minor sweep can reuse a deleted string's address for a key
+         ** with a different hash. Retire the key before either sweep, or
+@@ -629,10 +655,15 @@ static void gc_traverse_trace(global_State *g, GCtrace *T)
+ static void gc_traverse_proto(global_State *g, GCproto *pt)
+ {
+   ptrdiff_t i;
+   gc_mark_str(proto_chunkname(pt));
+-  for (i = -(ptrdiff_t)pt->sizekgc; i < 0; i++)  /* Mark collectable consts. */
+-    gc_markobj(g, proto_kgc(pt, i));
++  for (i = -(ptrdiff_t)pt->sizekgc; i < 0; i++) {
++    GCobj *o = proto_kgc(pt, i);
++    if (iswhite(o)) {
++      if (o->gch.gct == ~LJ_TSTR) gc_mark_str(gco2str(o));
++      else gc_mark(g, o);
++    }
++  }
+ #ifdef STARVEJIT
+   if (pt->kext) {
+     MSize k;
+     for (k = 0; k < pt->sizekext; k++)
+@@ -813,14 +844,13 @@ static GCRef *gc_sweep(global_State *g, GCRef *p, uint32_t lim)
+   return p;
+ }
+ 
+ /* Sweep one string interning table chain. Preserves hashalg bit. */
+-static void gc_sweepstr(global_State *g, GCRef *chain)
++static void gc_sweepstr(global_State *g, CampStrHead *chain, uintptr_t u)
+ {
+   /* Mask with other white and LJ_GC_FIXED. Or LJ_GC_SFIXED on shutdown. */
+   int ow = otherwhite(g);
+   int sweep2gen = (g->gc.genflags & LJ_GC_GEN_SWEEP2GEN);
+-  uintptr_t u = gcrefu(*chain);
+   GCRef q;
+   GCRef *p = &q;
+   GCobj *o;
+   setgcrefp(q, (u & ~(uintptr_t)1));
+@@ -846,9 +876,10 @@ static void gc_sweepstr(global_State *g, GCRef *chain)
+       setgcrefr(*p, o->gch.nextgc);
+       lj_str_free(g, gco2str(o));
+     }
+   }
+-  setgcrefp(*chain, (gcrefu(q) | (u & 1)));
++  if (gcrefu(q) != (u & ~(uintptr_t)1))
++    camp_head_save(g, chain, (gcrefu(q) | (u & 1)));
+ }
+ 
+ /* -- Minor (generational) sweep helpers ---------------------------------- */
+ 
+@@ -1022,15 +1053,15 @@ static void gc_minor_sweep(global_State *g, GCRef *p, GCobj *stop
+   }
+ }
+ 
+ /* Sweep one dirty string hash chain during minor GC. */
+-static void gc_minor_sweepstr(global_State *g, GCRef *chain
++static void gc_minor_sweepstr(global_State *g, CampStrHead *chain
+ #ifdef STARVEJIT
+                               , SJProfMinorGCStats *pstats
+ #endif
+                               )
+ {
+-  uintptr_t u = gcrefu(*chain);
++  uintptr_t u = camp_head_load(g, chain);
+   GCRef q;
+   GCRef *p = &q;
+   GCobj *o;
+   setgcrefp(q, (u & ~(uintptr_t)1));
+@@ -1062,9 +1093,33 @@ static void gc_minor_sweepstr(global_State *g, GCRef *chain
+       }
+       p = &o->gch.nextgc;
+     }
+   }
+-  setgcrefp(*chain, (gcrefu(q) | (u & 1)));
++  if (gcrefu(q) != (u & ~(uintptr_t)1))
++    camp_head_save(g, chain, (gcrefu(q) | (u & 1)));
++}
++
++static LJ_AINLINE void camp_sweep_word(global_State *g, CampStrHead *tab,
++                                        uint32_t *dirty, MSize w
++#ifdef STARVEJIT
++                                        , SJProfMinorGCStats *pstats
++#endif
++                                        )
++{
++  uint32_t bits = dirty[w];
++  if (!bits) return;
++  dirty[w] = 0;
++  do {
++    uint32_t b = lj_ffs(bits);
++    bits &= bits - 1;
++#ifdef STARVEJIT
++    if (LJ_UNLIKELY(pstats != NULL))
++      pstats->str_dirty_buckets++;
++    gc_minor_sweepstr(g, camp_cell(g, tab, (w << 5) + b), pstats);
++#else
++    gc_minor_sweepstr(g, camp_cell(g, tab, (w << 5) + b));
++#endif
++  } while (bits);
+ }
+ 
+ /* Sweep only string hash buckets touched since the last GC. */
+ static void gc_minor_sweepstr_all(global_State *g
+@@ -1073,28 +1128,30 @@ static void gc_minor_sweepstr_all(global_State *g
+ #endif
+                                   )
+ {
+   if (g->gcgen.strdirty && g->str.mask != ~(MSize)0) {
+-    MSize w, nwords = (g->str.mask >> 5) + 1;
++    MSize w = 0, nwords = (g->str.mask >> 5) + 1;
+     uint32_t *dirty = g->gcgen.strdirty;
+-    GCRef *tab = g->str.tab;
+-    for (w = 0; w < nwords; w++) {
+-      uint32_t bits = dirty[w];
+-      if (bits) {
+-	dirty[w] = 0;
+-	do {
+-	  uint32_t b = lj_ffs(bits);
+-	  bits &= bits - 1;
++    CampStrHead *tab = g->str.tab;
+ #ifdef STARVEJIT
+-	  if (LJ_UNLIKELY(pstats != NULL))
+-	    pstats->str_dirty_buckets++;
+-	  gc_minor_sweepstr(g, &tab[(w << 5) + b], pstats);
++    /* Sweep in ascending order. At the first dense block let the scalar
++    ** loop take over, including that block and the unpadded tail. */
++    for (; nwords - w >= 32u; w += 32u) {
++      uint32_t pending = camp_dirty_mask(dirty + w);
++      if (!pending) continue;
++      if (__builtin_popcount(pending) >= 8) break;
++      do {
++        MSize index = w + lj_ffs(pending);
++        pending &= pending - 1u;
++        camp_sweep_word(g, tab, dirty, index, pstats);
++      } while (pending);
++    }
++    for (; w < nwords; w++)
++      camp_sweep_word(g, tab, dirty, w, pstats);
+ #else
+-	  gc_minor_sweepstr(g, &tab[(w << 5) + b]);
++    for (; w < nwords; w++)
++      camp_sweep_word(g, tab, dirty, w);
+ #endif
+-	} while (bits);
+-      }
+-    }
+   }
+ }
+ 
+ /* Check whether we can clear a key or a value slot from a table. */
+@@ -1366,9 +1423,9 @@ void lj_gc_freeall(global_State *g)
+   g->gc.genflags = 0;
+   g->gc.currentwhite = LJ_GC_WHITES | LJ_GC_SFIXED;
+   gc_fullsweep(g, &g->gc.root);
+   for (i = g->str.mask; i != ~(MSize)0; i--)  /* Free all string hash chains. */
+-    gc_sweepstr(g, &g->str.tab[i]);
++    gc_sweepstr(g, camp_cell(g, g->str.tab, i), camp_head(g->str.tab, i));
+ }
+ 
+ /* -- Generational pacing and minor collector ----------------------------- */
+ 
+@@ -1617,9 +1674,9 @@ static void gc_minor(lua_State *L)
+   setgcrefr(g->gcgen.oldudata, mainthread(g)->nextgc);
+ #endif
+   g->gcgen.young_objs = 0;
+ 
+-  if (g->str.num <= (g->str.mask >> 2) && g->str.mask > LJ_MIN_STRTAB*2-1)
++  if (g->str.num <= G2GG(g)->camp_str_shrink && g->str.mask > LJ_MIN_STRTAB*2-1)
+     lj_str_resize(L, g->str.mask >> 1);
+ 
+   /* 11. Adaptive nursery survival feedback, estimate, and next state. */
+   {
+@@ -1911,21 +1968,36 @@ static size_t gc_onestep(lua_State *L)
+     g->gc.sweepstr = 0;
+     return 0;
+   case GCSsweepstring: {
+     GCSize old = g->gc.total;
++    MSize cost = 1;
+     if (g->gc.genflags & LJ_GC_GEN_WHITENING) {
+-      /* Whitening never frees strings: batch buckets for smoother major pacing. */
+       MSize batch = 16;
+-      while (batch-- > 0 && g->gc.sweepstr <= g->str.mask)
+-	gc_sweepstr(g, &g->str.tab[g->gc.sweepstr++]);
++      while (batch-- && g->gc.sweepstr <= g->str.mask) {
++        CampStrHead *chain = camp_cell(g, g->str.tab, g->gc.sweepstr++);
++        uintptr_t head = camp_head_load(g, chain);
++        if (head & ~(uintptr_t)1) gc_sweepstr(g, chain, head);
++      }
+     } else {
+-      gc_sweepstr(g, &g->str.tab[g->gc.sweepstr++]);  /* Sweep one chain. */
++      /* A tagged empty bucket needs no write. Skip an empty prefix in
++      ** one state dispatch, but charge the original cost per bucket and
++      ** never visit more than one nonempty chain per timed step. */
++      MSize start = g->gc.sweepstr;
++      do {
++        CampStrHead *chain = camp_cell(g, g->str.tab, g->gc.sweepstr++);
++        uintptr_t head = camp_head_load(g, chain);
++        if (head & ~(uintptr_t)1) {
++          gc_sweepstr(g, chain, head);
++          break;
++        }
++      } while (g->gc.sweepstr <= g->str.mask && g->gc.sweepstr - start < 16u);
++      cost = g->gc.sweepstr - start;
+     }
+     if (g->gc.sweepstr > g->str.mask)
+       g->gc.state = GCSsweep;  /* All string hash chains sweeped. */
+     lj_assertG(old >= g->gc.total, "sweep increased memory");
+     g->gc.estimate -= old - g->gc.total;
+-    return GCSWEEPCOST;
++    return cost * GCSWEEPCOST;
+     }
+   case GCSsweep: {
+     GCSize old = g->gc.total;
+     uint32_t maxsweep = (g->gc.genflags & LJ_GC_GEN_WHITENING)
+@@ -1938,9 +2010,9 @@ static size_t gc_onestep(lua_State *L)
+ 	g->gc.genflags &= (uint8_t)~LJ_GC_GEN_WHITENING;
+ 	gc_mark_start(g);  /* Immediately begin major mark phase. */
+ 	return GCSWEEPMAX*GCSWEEPCOST;
+       }
+-      if (g->str.num <= (g->str.mask >> 2) && g->str.mask > LJ_MIN_STRTAB*2-1)
++      if (g->str.num <= G2GG(g)->camp_str_shrink && g->str.mask > LJ_MIN_STRTAB*2-1)
+ 	lj_str_resize(L, g->str.mask >> 1);  /* Shrink string table. */
+       if (g->gc.genflags & LJ_GC_GEN_SWEEP2GEN) {
+ 	g->gc.genflags = (uint8_t)((g->gc.genflags & ~LJ_GC_GEN_SWEEP2GEN) |
+ 				   LJ_GC_GEN_ACTIVE);
+@@ -2305,9 +2377,12 @@ LUA_API int starvejit_gc_step_budget(lua_State *L, float budget_sec)
+ 	    res = 1;
+ 	    goto done;
+ 	  }
+ 	} else {
+-	  goto done;  /* Keep short-lived objects in nursery to die young! */
++	  /* Reclaim a bounded amount of idle memory only on a tick
++          ** where GC has already decided not to run a collection. */
++          camp_idle_reclaim(g);
++          goto done;  /* Keep short-lived objects in nursery to die young! */
+ 	}
+       }
+     }
+   }
+@@ -2472,53 +2547,52 @@ void lj_gc_barriertrace(global_State *g, uint32_t traceno)
+ 
+ /* -- Allocator ----------------------------------------------------------- */
+ 
+ #ifdef SJ_USE_SLAB
+-/* 25-class segregated slab allocator with intrusive freelists (<= 1600B).
+-** Includes exact 448B (hbits=4), 832B (hbits=5), and 1600B (hbits=6) colocated bins. */
++/* Keep classes 0..24 fixed: DynASM, baseline and trace JIT embed some of
++** their indices. Extra classes cover prototype, string and array payloads
++** above a 16-slot colocated array. No table sizes or Lua hashes change. */
+ LJ_DATADEF const uint16_t sj_slab_cls2sz[SJ_SLAB_NCLASSES] = {
+   16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96,
+-  112, 128, 160, 192, 256, 320, 384, 448, 512, 768, 832, 1024, 1536, 1600
++  112, 128, 160, 192, 256, 320, 384, 448, 512, 768, 832, 1024, 1536, 1600,
++  200, 208, 224, 240, 264, 288, 352, 416, 480, 520,
++  576, 640, 704, 896, 960, 1032, 1152, 1280, 1408,
++  /* Keep every assembler-bound exact size at its existing index. */
++  304, 336, 368, 400, 432, 464, 496, 544, 608, 672,
++  736, 800, 864, 928, 992, 1088, 1216, 1344, 1472
+ };
+ 
++/* Each 8-byte request maps to the smallest fitting size, including
++** the header slot of 1-based 32-, 64- and 128-element arrays. */
+ LJ_DATADEF const uint8_t sj_slab_sz2cls[(SJ_SLAB_MAX_SIZE >> 3) + 1] = {
+-  /* 0..12 (0..96B) */
+-  0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+-  /* 13..14 (97..112B) */
+-  11, 11,
+-  /* 15..16 (113..128B) */
+-  12, 12,
+-  /* 17..20 (129..160B) */
+-  13, 13, 13, 13,
+-  /* 21..24 (161..192B) */
+-  14, 14, 14, 14,
+-  /* 25..32 (193..256B) */
+-  15, 15, 15, 15, 15, 15, 15, 15,
+-  /* 33..40 (257..320B) */
+-  16, 16, 16, 16, 16, 16, 16, 16,
+-  /* 41..48 (321..384B) */
+-  17, 17, 17, 17, 17, 17, 17, 17,
+-  /* 49..56 (385..448B) */
+-  18, 18, 18, 18, 18, 18, 18, 18,
+-  /* 57..64 (449..512B) */
+-  19, 19, 19, 19, 19, 19, 19, 19,
+-  /* 65..96 (513..768B) */
+-  20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20,
+-  20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20,
+-  /* 97..104 (769..832B) */
+-  21, 21, 21, 21, 21, 21, 21, 21,
+-  /* 105..128 (833..1024B) */
+-  22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22,
+-  22, 22, 22, 22, 22, 22, 22, 22,
+-  /* 129..192 (1025..1536B) */
+-  23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23,
+-  23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23,
+-  23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23,
+-  23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23,
+-  /* 193..200 (1537..1600B) */
+-  24, 24, 24, 24, 24, 24, 24, 24
++  0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 11, 12,
++  12, 13, 13, 13, 13, 14, 14, 14, 14, 25, 26, 27, 27, 28, 28, 15,
++  15, 29, 30, 30, 30, 44, 44, 16, 16, 45, 45, 31, 31, 46, 46, 17,
++  17, 47, 47, 32, 32, 48, 48, 18, 18, 49, 49, 33, 33, 50, 50, 19,
++  19, 34, 51, 51, 51, 35, 35, 35, 35, 52, 52, 52, 52, 36, 36, 36,
++  36, 53, 53, 53, 53, 37, 37, 37, 37, 54, 54, 54, 54, 20, 20, 20,
++  20, 55, 55, 55, 55, 21, 21, 21, 21, 56, 56, 56, 56, 38, 38, 38,
++  38, 57, 57, 57, 57, 39, 39, 39, 39, 58, 58, 58, 58, 22, 22, 22,
++  22, 40, 59, 59, 59, 59, 59, 59, 59, 41, 41, 41, 41, 41, 41, 41,
++  41, 60, 60, 60, 60, 60, 60, 60, 60, 42, 42, 42, 42, 42, 42, 42,
++  42, 61, 61, 61, 61, 61, 61, 61, 61, 43, 43, 43, 43, 43, 43, 43,
++  43, 62, 62, 62, 62, 62, 62, 62, 62, 23, 23, 23, 23, 23, 23, 23,
++  23, 24, 24, 24, 24, 24, 24, 24, 24
+ };
+ 
++SJSlabBin *camp_extra_bin(global_State *g, uint32_t cls)
++{
++  lj_assertG(cls >= SJ_SLAB_HOT_CLASSES && cls < SJ_SLAB_NCLASSES, "invalid size class");
++  return &G2GG(g)->camp_bins[cls - SJ_SLAB_HOT_CLASSES];
++}
++
++static LJ_AINLINE SJSlabChunk **camp_chunks(global_State *g, uint32_t cls)
++{
++  GG_State *gg = G2GG(g);
++  return cls < SJ_SLAB_HOT_CLASSES ? &gg->sj_slab_chunks[cls] :
++         &gg->camp_chunks[cls - SJ_SLAB_HOT_CLASSES];
++}
++
+ #if LJ_TARGET_LINUX
+ void sj_slab_enable_reserve(global_State *g)
+ {
+   GG_State *GG = G2GG(g);
+@@ -2535,16 +2609,56 @@ void sj_slab_enable_reserve(global_State *g)
+   GG->sj_slab_res_target_blks = mb * 16u; /* 16 x 64 KB = 1 MB */
+   GG->sj_slab_res_enabled = (mb > 0u) ? 1u : 0u;
+ }
+ 
++/* Cold reserve blocks have no live slots. Store up to 510 addresses in
++** the first page of one block instead of pinning a page in every block.
++** That index block is itself a free block and becomes usable last. */
++typedef struct CampColdPage {
++  struct CampColdPage *prev;
++  size_t used;
++  void *blocks[510];
++} CampColdPage;
++LJ_STATIC_ASSERT(sizeof(CampColdPage) <= 4096u);
++
++static void camp_cold_push(GG_State *gg, void *p, int release)
++{
++  CampColdPage *head = (CampColdPage *)gg->camp_cold;
++  if (head && head->used < 510u) {
++    head->blocks[head->used++] = p;
++    if (release) (void)madvise(p, SJ_SLAB_RESERVE_BLK, MADV_DONTNEED);
++  } else {
++    CampColdPage *page = (CampColdPage *)p;
++    page->prev = head;
++    page->used = 0;
++    gg->camp_cold = page;
++    if (release)
++      (void)madvise((char *)p + 4096u, SJ_SLAB_RESERVE_BLK - 4096u, MADV_DONTNEED);
++  }
++  gg->camp_cold_count++;
++}
++
++static void *camp_cold_pop(GG_State *gg)
++{
++  CampColdPage *head = (CampColdPage *)gg->camp_cold;
++  gg->camp_cold_count--;
++  if (head->used) return head->blocks[--head->used];
++  gg->camp_cold = head->prev;
++  return head;
++}
++
+ static uint32_t sj_slab_reserve_grow(global_State *g, size_t nbytes, int allow_thp)
+ {
+   GG_State *GG = G2GG(g);
+   size_t sz;
+   uint32_t nblks, i;
+   void *p = MAP_FAILED;
+   SJSlabSuper *sb;
+-  if (nbytes < SJ_SLAB_RESERVE_REFILL)
++  /* Only eagerly fault the first 2 MiB. Runtime refill reserves
++  ** address space; its individual pages are committed on demand. */
++  if (allow_thp && nbytes > SJ_SLAB_HUGE_ALIGN)
++    nbytes = SJ_SLAB_HUGE_ALIGN;
++  if (!allow_thp && nbytes < SJ_SLAB_RESERVE_REFILL)
+     nbytes = SJ_SLAB_RESERVE_REFILL;
+   if (nbytes > SJ_SLAB_RESERVE_MAXREQ)
+     nbytes = SJ_SLAB_RESERVE_MAXREQ;
+   sz = (nbytes + (SJ_SLAB_RESERVE_BLK - 1u)) & ~(size_t)(SJ_SLAB_RESERVE_BLK - 1u);
+@@ -2580,9 +2694,9 @@ static uint32_t sj_slab_reserve_grow(global_State *g, size_t nbytes, int allow_t
+       return 0;
+     }
+     sj_base_pages(p, sz);
+   }
+-  if (madvise(p, sz, MADV_POPULATE_WRITE) != 0) {
++  if (allow_thp && madvise(p, sz, MADV_POPULATE_WRITE) != 0) {
+     volatile char *vp = (volatile char *)p;
+     size_t o;
+     for (o = 0; o < sz; o += 4096u)
+       vp[o] = 0;
+@@ -2598,42 +2712,73 @@ static uint32_t sj_slab_reserve_grow(global_State *g, size_t nbytes, int allow_t
+   GG->sj_slab_res_supers = sb;
+   nblks = (uint32_t)(sz / SJ_SLAB_RESERVE_BLK);
+   for (i = nblks; i > 0; i--) {
+     void *blk = (char *)p + (size_t)(i - 1u) * SJ_SLAB_RESERVE_BLK;
+-    *(void **)blk = GG->sj_slab_res_free;
+-    GG->sj_slab_res_free = blk;
++    if (allow_thp) {
++      *(void **)blk = GG->sj_slab_res_free;
++      GG->sj_slab_res_free = blk;
++    } else {
++      camp_cold_push(GG, blk, 0);
++    }
+   }
+-  GG->sj_slab_res_avail += nblks;
++  if (allow_thp) GG->sj_slab_res_avail += nblks;
+   GG->sj_slab_res_total += nblks;
+   return nblks;
+ }
+ #endif
+ 
+ LJ_NOINLINE void *sj_slab_refill(global_State *g, uint32_t cls)
+ {
+-  SJSlabBin *bin = &g->sj_slab.bins[cls];
++  SJSlabBin *bin = camp_bin(g, cls);
+   uint32_t slot_sz = sj_slab_cls2sz[cls];
+   uint32_t csz, min_csz, nslots;
+   uint32_t chunk_flags = 0;
+   SJSlabChunk *chunk = NULL;
+   char *slots;
+   lj_assertG(bin->freelist == NULL && bin->bump == bin->bump_end,
+              "slab refill on non-empty bin");
++  /* Hot free slots and the current bump range are exhausted. Reuse
++  ** a parked span before claiming another 64 KiB chunk. No per-slot
++  ** list rebuild, no change to the compiled allocation fast paths. */
++  if (G2GG(g)->camp_runs[cls]) {
++    GG_State *gg = G2GG(g);
++    CampFreeRun *run = gg->camp_runs[cls];
++    uint32_t count = (uint32_t)(run->end - (char *)run) / slot_sz;
++    lj_assertG(count != 0 && count <= gg->camp_parked[cls], "invalid parked span");
++    gg->camp_runs[cls] = run->next;
++    gg->camp_parked[cls] -= count;
++    bin->bump = (char *)run + slot_sz;
++    bin->bump_end = run->end;
++    return (void *)run;
++  }
++#if LJ_TARGET_LINUX
++  /* Variable-size string and prototype bins can be sparsely populated.
++  ** Draw their first chunk lazily from uncommitted reserve. This avoids
++  ** separate heap allocations pinned by the first few persistent objects.
++  ** Leave boot and the interpreter's fixed-size fast bins unchanged. */
++  if (cls >= SJ_SLAB_HOT_CLASSES && bin->nchunks == 0 &&
++      G2GG(g)->sj_slab_res_enabled && G2GG(g)->camp_cold) {
++    chunk = (SJSlabChunk *)camp_cold_pop(G2GG(g));
++    chunk_flags = SJ_SLAB_CHUNK_RESERVE;
++    csz = 65504u;
++  } else
++#endif
+   if (bin->nchunks == 0)
+     csz = 4064u;
+-  else if (bin->nchunks == 1)
++  else if (bin->nchunks == 1 &&
++           !((*camp_chunks(g, cls))->chunk_size & SJ_SLAB_CHUNK_RESERVE))
+     csz = 16352u;
+   else
+     csz = 65504u;
+   min_csz = (uint32_t)sizeof(SJSlabChunk) + 4u * slot_sz;
+   if (csz < min_csz) csz = min_csz;
+   nslots = (csz - (uint32_t)sizeof(SJSlabChunk)) / slot_sz;
+   csz = (uint32_t)sizeof(SJSlabChunk) + nslots * slot_sz;
+ #if LJ_TARGET_LINUX
+-  if (bin->nchunks >= 2u && csz <= SJ_SLAB_RESERVE_BLK &&
++  if (!chunk && csz > 16352u && csz <= SJ_SLAB_RESERVE_BLK &&
+       G2GG(g)->sj_slab_res_enabled) {
+     GG_State *GG = G2GG(g);
+-    if (LJ_UNLIKELY(GG->sj_slab_res_free == NULL)) {
++    if (LJ_UNLIKELY(GG->sj_slab_res_free == NULL && GG->camp_cold == NULL)) {
+       int boot_thp = (GG->sj_slab_res_total == 0);
+       size_t grow = (boot_thp && GG->sj_slab_res_target_blks > 0)
+                       ? (size_t)GG->sj_slab_res_target_blks * SJ_SLAB_RESERVE_BLK
+                       : SJ_SLAB_RESERVE_REFILL;
+@@ -2643,9 +2788,13 @@ LJ_NOINLINE void *sj_slab_refill(global_State *g, uint32_t cls)
+       chunk = (SJSlabChunk *)GG->sj_slab_res_free;
+       GG->sj_slab_res_free = *(void **)chunk;
+       GG->sj_slab_res_avail--;
+       chunk_flags = SJ_SLAB_CHUNK_RESERVE;
++    } else if (GG->camp_cold) {
++      chunk = (SJSlabChunk *)camp_cold_pop(GG);
++      chunk_flags = SJ_SLAB_CHUNK_RESERVE;
+     }
++    if (GG->camp_demand < 2048u) GG->camp_demand++;
+   }
+ #endif
+   if (chunk == NULL) {
+     chunk = (SJSlabChunk *)g->allocf(g->allocd, NULL, 0, csz);
+@@ -2661,12 +2810,12 @@ LJ_NOINLINE void *sj_slab_refill(global_State *g, uint32_t cls)
+       g->allocf(g->allocd, chunk, csz, 0);
+       return NULL;
+     }
+   }
+-  chunk->next = G2GG(g)->sj_slab_chunks[cls];
++  chunk->next = *camp_chunks(g, cls);
+   chunk->chunk_size = csz | chunk_flags;
+   chunk->total_slots = nslots;
+-  G2GG(g)->sj_slab_chunks[cls] = chunk;
++  *camp_chunks(g, cls) = chunk;
+   bin->nchunks++;
+   slots = (char *)chunk + sizeof(SJSlabChunk);
+   bin->bump = slots + slot_sz;
+   bin->bump_end = slots + (size_t)nslots * slot_sz;
+@@ -2688,9 +2837,27 @@ typedef struct SJSlabTrimEnt {
+   SJSlabChunk *chunk;
+   uint32_t free_seen;
+   uint8_t is_bump;
+   uint8_t empty;
++  uint8_t reserve;
++  uint8_t parked;
+ } SJSlabTrimEnt;
++LJ_STATIC_ASSERT(sizeof(SJSlabTrimEnt) == 32 && offsetof(SJSlabTrimEnt, empty) == 29);
++LJ_STATIC_ASSERT(sizeof(SJSlabChunk) == 16 && offsetof(SJSlabTrimEnt, parked) == 31);
++LJ_FUNC int camp_relink(SJSlabTrimEnt *entries, uint32_t n, uint32_t step,
++                        uint64_t *bits, size_t words, void **head, uint32_t *count,
++                        CampFreeRun **runs, uint32_t *parked, uint32_t *allowance);
++LJ_FUNC int camp_discard_pages(void *start, size_t bytes);
++int camp_discard_pages(void *start, size_t bytes)
++{
++#if LJ_TARGET_LINUX
++  return madvise(start, bytes, MADV_DONTNEED);
++#else
++  UNUSED(start);
++  UNUSED(bytes);
++  return -1;
++#endif
++}
+ 
+ static int32_t sj_slab_trim_find(const SJSlabTrimEnt *ents, uint32_t n,
+                                  uintptr_t addr)
+ {
+@@ -2719,12 +2886,19 @@ static void *sj_slab_sort_list(void *head)
+   uint32_t maxb = 0, i;
+   void *p = head;
+   if (!head || !*(void **)head)
+     return head;
++  /* Preserve a sorted tail from the previous collection. Split into
++  ** natural runs before merging, so an unchanged list takes one pass. */
+   while (p != NULL) {
+-    void *next = *(void **)p;
+     void *cur = p;
+-    *(void **)cur = NULL;
++    void *next;
++    while (*(void **)p && (uintptr_t)p < (uintptr_t)*(void **)p)
++      p = *(void **)p;
++    next = *(void **)p;
++    /* Detach the tail of the entire ordered run. Severing cur here
++    ** loses every later slot while leaving free_cnt unchanged. */
++    *(void **)p = NULL;
+     for (i = 0; i < maxb && bins[i] != NULL; i++) {
+       void *a = bins[i], *b = cur;
+       void *mhead = NULL, **tail = &mhead;
+       bins[i] = NULL;
+@@ -2777,16 +2951,20 @@ static void *sj_slab_sort_list(void *head)
+ }
+ 
+ /* Cold slab trim: return 100%-empty chunks back to g->allocf, keeping >= 1 warm chunk,
+ ** and sort surviving freelists in ascending address order. */
+-void sj_slab_trim(global_State *g)
++static void camp_trim_classes(global_State *g, uint32_t first, uint32_t end, int idle)
+ {
++  uint64_t *scratch = NULL;
++  size_t scratch_bytes = 0;
++  /* Limit page-return syscalls across all classes, not just per bin. */
++  uint32_t allowance = idle ? 1u : 64u;
+   SJSlabTrimEnt stack_ents[SJ_SLAB_TRIM_STACK];
+   SJSlabTrimEnt *heap_ents = NULL;
+   uint32_t heap_cap = 0;
+   uint32_t cls;
+-  for (cls = 0; cls < SJ_SLAB_NCLASSES; cls++) {
+-    SJSlabBin *bin = &g->sj_slab.bins[cls];
++  for (cls = first; cls < end; cls++) {
++    SJSlabBin *bin = camp_bin(g, cls);
+     uint32_t slot_sz = sj_slab_cls2sz[cls];
+     uint32_t trig = (65504u / slot_sz) * 2u;
+     SJSlabTrimEnt *ents;
+     uint32_t cap;
+@@ -2799,8 +2977,42 @@ void sj_slab_trim(global_State *g)
+ #ifdef LUA_USE_ASSERT
+     uint32_t expected_dropped = 0;
+     uint32_t old_free_cnt = bin->free_cnt;
+ #endif
++#if LJ_TARGET_LINUX
++    /* A drained size class can still own a partially issued bump range.
++    ** Recycle it only when every slot in every chunk is accounted for,
++    ** and there are no parked runs. No sorting or per-slot rewrite. */
++    if (!idle && cls >= SJ_SLAB_HOT_CLASSES && bin->free_cnt &&
++        !G2GG(g)->camp_runs[cls] && !G2GG(g)->camp_parked[cls]) {
++      uint64_t available = bin->free_cnt;
++      SJSlabChunk **list = camp_chunks(g, cls);
++      if (bump_addr) available += (size_t)(bin->bump_end - bin->bump) / slot_sz;
++      for (ch = *list; ch; ch = ch->next) {
++        if (!(ch->chunk_size & SJ_SLAB_CHUNK_RESERVE) || ch->total_slots > available)
++          break;
++        available -= ch->total_slots;
++      }
++      if (!ch && !available) {
++        GG_State *gg = G2GG(g);
++        bin->bump = bin->bump_end = NULL;
++        bin->freelist = NULL;
++        bin->free_cnt = bin->nchunks = 0;
++        while ((ch = *list) != NULL) {
++          *list = ch->next;
++          *(void **)ch = gg->sj_slab_res_free;
++          gg->sj_slab_res_free = ch;
++          gg->sj_slab_res_avail++;
++        }
++        continue;
++      }
++    }
++#endif
++    /* Do not move a large list onto a live game frame. Heavy bins
++    ** are compacted only during an explicit full collection. */
++    if (idle && (bin->free_cnt > 4096u || bin->nchunks > 128u ||
++                 bin->free_cnt < trig || bin->nchunks < 2u))
++      continue;
+     if (bin->nchunks <= 1u || bin->free_cnt < trig) {
+       if (bin->free_cnt >= 32u)
+         bin->freelist = sj_slab_sort_list(bin->freelist);
+       continue;
+@@ -2826,17 +3038,19 @@ void sj_slab_trim(global_State *g)
+         ents = stack_ents;
+         cap = SJ_SLAB_TRIM_STACK;
+       }
+     }
+-    for (ch = G2GG(g)->sj_slab_chunks[cls]; ch != NULL && n < cap; ch = ch->next) {
++    for (ch = *camp_chunks(g, cls); ch != NULL && n < cap; ch = ch->next) {
+       uintptr_t lo = (uintptr_t)((char *)ch + sizeof(SJSlabChunk));
+       uintptr_t hi = lo + (uintptr_t)ch->total_slots * slot_sz;
+       ents[n].lo = lo;
+       ents[n].hi = hi;
+       ents[n].chunk = ch;
+       ents[n].free_seen = 0;
+       ents[n].is_bump = (bump_addr >= lo && bump_addr < hi) ? 1u : 0u;
+       ents[n].empty = 0;
++      ents[n].reserve = (ch->chunk_size & SJ_SLAB_CHUNK_RESERVE) != 0;
++      ents[n].parked = 0;
+       n++;
+     }
+     if (n <= 1u)
+       continue;
+@@ -2851,8 +3065,31 @@ void sj_slab_trim(global_State *g)
+           ents[j] = ents[j - gap];
+         ents[j] = tmp;
+       }
+     }
++    /* Rebuild all slots with a compact bitmap in address order. A
++    ** partial index or allocation failure retains the upstream path. */
++    if (n == bin->nchunks) {
++      size_t words = (size_t)n * ((65536u / slot_sz + 63u) / 64u);
++      size_t bytes = words * sizeof(uint64_t);
++      if (bytes > scratch_bytes && bytes <= 4u*1024u*1024u) {
++        void *buf = g->allocf(g->allocd, scratch, scratch_bytes, bytes);
++        if (buf) {scratch = (uint64_t *)buf; scratch_bytes = bytes;}
++      }
++      if (bytes <= scratch_bytes &&
++          camp_relink(ents, n, slot_sz, scratch, words, &bin->freelist, &bin->free_cnt,
++                      &G2GG(g)->camp_runs[cls], &G2GG(g)->camp_parked[cls],
++                      &allowance)) {
++        goto unlink_empty;
++      }
++    }
++    if (idle) continue;
++    /* The fallback must ignore any speculative parked-run counts.
++    ** Those slots stay outside the hot list and cannot be reclaimed here. */
++    for (i = 0; i < n; i++) {
++      ents[i].free_seen = 0;
++      ents[i].empty = 0;
++    }
+     /* Pass 1: count free slots per chunk. */
+     for (p = bin->freelist; p != NULL; p = *(void **)p) {
+       int32_t idx = sj_slab_trim_find(ents, n, (uintptr_t)p);
+       if (idx >= 0)
+@@ -2913,14 +3150,15 @@ void sj_slab_trim(global_State *g)
+     lj_assertG(old_free_cnt - new_free == expected_dropped,
+                "slab trim slot count mismatch");
+     bin->freelist = (new_free >= 32u) ? sj_slab_sort_list(new_head) : new_head;
+     bin->free_cnt = new_free;
++  unlink_empty:
+     /* Mark empty chunks with total_slots = 0 for O(N) unlink & free. */
+     for (i = 0; i < n; i++) {
+       if (ents[i].empty)
+         ents[i].chunk->total_slots = 0;
+     }
+-    pp = &G2GG(g)->sj_slab_chunks[cls];
++    pp = camp_chunks(g, cls);
+     while ((ch = *pp) != NULL) {
+       if (ch->total_slots == 0) {
+         *pp = ch->next;
+         bin->nchunks--;
+@@ -2939,29 +3177,110 @@ void sj_slab_trim(global_State *g)
+         pp = &ch->next;
+       }
+     }
+   }
+-#if LJ_TARGET_LINUX
+-  {
+-    GG_State *GG = G2GG(g);
+-    uint32_t target = GG->sj_slab_res_target_blks ? GG->sj_slab_res_target_blks : 64u;
+-    if (GG->sj_slab_res_total > 0 && GG->sj_slab_res_avail < target)
+-      sj_slab_reserve_grow(g, (size_t)(target - GG->sj_slab_res_avail) * SJ_SLAB_RESERVE_BLK, 0);
+-    if (GG->sj_slab_res_avail >= 4u)
+-      GG->sj_slab_res_free = sj_slab_sort_list(GG->sj_slab_res_free);
+-  }
+-#endif
++  if (scratch) g->allocf(g->allocd, scratch, scratch_bytes, 0);
+   if (heap_ents)
+     g->allocf(g->allocd, heap_ents, (size_t)heap_cap * sizeof(SJSlabTrimEnt), 0);
+ }
+ 
+-/* Free all slab chunks on state close; verify exact slot accounting under assert. */
++/* Only wholly detached 64 KiB blocks enter the cold index. */
++static void camp_cool(GG_State *gg, uint32_t limit)
++{
++  uint32_t goal = gg->camp_warm_goal ? gg->camp_warm_goal : 32u;
++  while (limit-- && gg->sj_slab_res_avail > goal + 4u) {
++    void *p = gg->sj_slab_res_free;
++    if (!p) break;
++    gg->sj_slab_res_free = *(void **)p;
++    gg->sj_slab_res_avail--;
++    camp_cold_push(gg, p, 1);
++  }
++}
++
++/* Return traffic cancels prior demand. Otherwise transient parser and
++** world-load bursts get counted again by the idle prefault callback. */
++static void camp_account_returns(GG_State *gg, uint32_t before)
++{
++  uint32_t back = gg->sj_slab_res_avail - before;
++  if (!back) return;
++  gg->camp_demand = gg->camp_demand > back ? gg->camp_demand - back : 0;
++  if (gg->camp_warm_goal > 32u)
++    gg->camp_warm_goal -= back < gg->camp_warm_goal - 32u ?
++                          back : gg->camp_warm_goal - 32u;
++}
++
++LJ_FUNC void camp_sort_blocks(void **blocks, uint32_t count);
++
++/* Full collection only. Coalesce adjacent detached reserve blocks.
++** A range never crosses an index page, a gap or a live allocation.
++** Keep at most the old 32 syscall attempts, at most 1 MiB per call. */
++static void camp_cool_full(GG_State *gg)
++{
++  void *blocks[192];
++  uint32_t target = gg->camp_warm_goal ? gg->camp_warm_goal : 32u;
++  uint32_t count = 0, i = 0, attempts = 32;
++  if (gg->sj_slab_res_avail <= target + 4u) return;
++  while (count < 192u && gg->sj_slab_res_avail > target && gg->sj_slab_res_free) {
++    void *p = gg->sj_slab_res_free;
++    gg->sj_slab_res_free = *(void **)p;
++    gg->sj_slab_res_avail--;
++    blocks[count++] = p;
++  }
++  camp_sort_blocks(blocks, count);
++  while (i < count && attempts--) {
++    CampColdPage *page = (CampColdPage *)gg->camp_cold;
++    uint32_t room = page ? (uint32_t)(510u - page->used) : 0u;
++    uint32_t head = room ? 0u : 4096u;
++    uint32_t end = i + 1, limit = (room && room < 16u) ? room : 16u;
++    while (end < count && end - i < limit &&
++           (uintptr_t)blocks[end] == (uintptr_t)blocks[end-1] + SJ_SLAB_RESERVE_BLK)
++      end++;
++    if (camp_discard_pages((char *)blocks[i] + head,
++                           (size_t)(end-i) * SJ_SLAB_RESERVE_BLK - head) != 0)
++      break;
++    while (i < end) camp_cold_push(gg, blocks[i++], 0);
++  }
++  /* Reattach unprocessed blocks, including a failed discard. */
++  while (count > i) {
++    void *p = blocks[--count];
++    *(void **)p = gg->sj_slab_res_free;
++    gg->sj_slab_res_free = p;
++    gg->sj_slab_res_avail++;
++  }
++}
++
++void sj_slab_trim(global_State *g)
++{
++  GG_State *gg = G2GG(g);
++  uint32_t before = gg->sj_slab_res_avail;
++  camp_trim_classes(g, 0, SJ_SLAB_NCLASSES, 0);
++  camp_account_returns(gg, before);
++  camp_cool_full(gg);
++}
++
++static void camp_idle_reclaim(global_State *g)
++{
++  GG_State *gg = G2GG(g);
++  jit_State *J = G2J(g);
++  uint32_t cls;
++  if ((++gg->camp_idle_ticks & 3u) != 0 || !J->sj_frame_start_ns) return;
++  if (sj_prof_wall_ns() - J->sj_frame_start_ns >= 6000000ULL) return;
++  cls = gg->camp_trim_cursor++;
++  if (gg->camp_trim_cursor >= SJ_SLAB_NCLASSES) gg->camp_trim_cursor = 0;
++  if (camp_bin(g, cls)->nchunks > 1u) {
++    uint32_t before = gg->sj_slab_res_avail;
++    camp_trim_classes(g, cls, cls+1u, 1);
++    camp_account_returns(gg, before);
++  }
++  camp_cool(gg, 4u);
++}
++
+ void sj_slab_destroy(global_State *g)
+ {
+   uint32_t cls;
+   for (cls = 0; cls < SJ_SLAB_NCLASSES; cls++) {
+-    SJSlabBin *bin = &g->sj_slab.bins[cls];
+-    SJSlabChunk *ch = G2GG(g)->sj_slab_chunks[cls];
++    SJSlabBin *bin = camp_bin(g, cls);
++    SJSlabChunk *ch = *camp_chunks(g, cls);
+ #ifdef LUA_USE_ASSERT
+     {
+       uint32_t slot_sz = sj_slab_cls2sz[cls];
+       uint64_t total_slots = 0;
+@@ -2976,9 +3295,9 @@ void sj_slab_destroy(global_State *g)
+       }
+       lj_assertG(counted_chunks == bin->nchunks,
+                  "slab class %u chunk count mismatch: %u vs %u",
+                  cls, counted_chunks, bin->nchunks);
+-      lj_assertG((uint64_t)bin->free_cnt + unbumped == total_slots,
++      lj_assertG((uint64_t)bin->free_cnt + unbumped + G2GG(g)->camp_parked[cls] == total_slots,
+                  "slab class %u slot leak: free=%u unbumped=%llu total=%llu",
+                  cls, bin->free_cnt, (unsigned long long)unbumped,
+                  (unsigned long long)total_slots);
+     }
+@@ -2988,9 +3307,11 @@ void sj_slab_destroy(global_State *g)
+       if (!(ch->chunk_size & SJ_SLAB_CHUNK_RESERVE))
+         g->allocf(g->allocd, ch, ch->chunk_size, 0);
+       ch = next;
+     }
+-    G2GG(g)->sj_slab_chunks[cls] = NULL;
++    *camp_chunks(g, cls) = NULL;
++    G2GG(g)->camp_runs[cls] = NULL;
++    G2GG(g)->camp_parked[cls] = 0;
+     bin->freelist = NULL;
+     bin->bump = NULL;
+     bin->bump_end = NULL;
+     bin->free_cnt = 0;
+@@ -3000,8 +3321,10 @@ void sj_slab_destroy(global_State *g)
+   {
+     GG_State *GG = G2GG(g);
+     SJSlabSuper *sb = GG->sj_slab_res_supers;
+     GG->sj_slab_res_supers = NULL;
++    GG->camp_cold = NULL;
++    GG->camp_cold_count = 0;
+     GG->sj_slab_res_free = NULL;
+     GG->sj_slab_res_avail = 0;
+     GG->sj_slab_res_total = 0;
+     GG->sj_slab_res_enabled = 0;
+@@ -3021,28 +3344,41 @@ LUA_API size_t starvejit_prefault_reserve(lua_State *L, size_t target_bytes)
+ {
+ #if defined(SJ_USE_SLAB) && LJ_TARGET_LINUX
+   global_State *g;
+   GG_State *GG;
+-  size_t avail_bytes;
+-  if (LJ_UNLIKELY(!L))
+-    return 0;
++  uint32_t cap, wanted, decay, steps = 4u;
++  if (LJ_UNLIKELY(!L)) return 0;
+   g = G(L);
+   GG = G2GG(g);
+-  GG->sj_slab_res_enabled = 1u;
+-  avail_bytes = (size_t)GG->sj_slab_res_avail * SJ_SLAB_RESERVE_BLK;
+-  if (target_bytes > avail_bytes) {
+-    size_t need = target_bytes - avail_bytes;
+-    while (need > 0) {
+-      size_t step = (need > SJ_SLAB_RESERVE_MAXREQ) ? SJ_SLAB_RESERVE_MAXREQ : need;
+-      uint32_t added = sj_slab_reserve_grow(g, step, (GG->sj_slab_res_total == 0));
+-      if (added == 0)
+-        break;
+-      {
+-        size_t got = (size_t)added * SJ_SLAB_RESERVE_BLK;
+-        need = (got >= need) ? 0 : (need - got);
+-      }
+-    }
+-  }
++  if (!GG->sj_slab_res_enabled) return 0;
++  /* The injector asks for 16 MiB on its idle callback. Adapt the ready
++  ** pool to recent consumption instead of faulting that much every time.
++  ** Shrink gradually and replenish at most 256 KiB on one callback. */
++  cap = GG->sj_slab_res_target_blks;
++  if (target_bytes / SJ_SLAB_RESERVE_BLK < cap)
++    cap = (uint32_t)(target_bytes / SJ_SLAB_RESERVE_BLK);
++  wanted = GG->camp_demand * 2u + 8u;
++  GG->camp_demand = 0;
++  if (wanted < 32u) wanted = 32u;
++  decay = GG->camp_warm_goal - GG->camp_warm_goal / 8u;
++  if (wanted < decay) wanted = decay;
++  if (wanted > cap) wanted = cap;
++  GG->camp_warm_goal = wanted;
++  while (steps-- && GG->sj_slab_res_avail < wanted) {
++    void *p;
++    if (!GG->camp_cold && !sj_slab_reserve_grow(g, SJ_SLAB_RESERVE_REFILL, 0))
++      break;
++    p = camp_cold_pop(GG);
++    if (madvise(p, SJ_SLAB_RESERVE_BLK, MADV_POPULATE_WRITE) != 0) {
++      volatile char *v = (volatile char *)p;
++      size_t off;
++      for (off = 0; off < SJ_SLAB_RESERVE_BLK; off += 4096u) v[off] = 0;
++    }
++    *(void **)p = GG->sj_slab_res_free;
++    GG->sj_slab_res_free = p;
++    GG->sj_slab_res_avail++;
++  }
++  camp_cool(GG, 4u);
+   return (size_t)GG->sj_slab_res_avail * SJ_SLAB_RESERVE_BLK;
+ #else
+   UNUSED(L); UNUSED(target_bytes);
+   return 0;
+@@ -3076,9 +3412,9 @@ static LJ_AINLINE void *mem_realloc_core(lua_State *L, void *p,
+       if (n_slab) {
+         uint32_t ncls = sj_slab_sz2cls[(nsz + 7u) >> 3];
+         if (ocls != ncls) {
+           void *np = sj_slab_alloc_fast(g, nsz);
+-          SJSlabBin *obin = &g->sj_slab.bins[ocls];
++          SJSlabBin *obin = camp_bin(g, ocls);
+           if (LJ_UNLIKELY(np == NULL))
+             lj_err_mem(L);
+           memcpy(np, p, (size_t)(osz < nsz ? osz : nsz));
+           *(void **)p = obin->freelist;
+@@ -3086,16 +3422,16 @@ static LJ_AINLINE void *mem_realloc_core(lua_State *L, void *p,
+           obin->free_cnt++;
+           p = np;
+         }
+       } else if (nsz == 0) {
+-        SJSlabBin *obin = &g->sj_slab.bins[ocls];
++        SJSlabBin *obin = camp_bin(g, ocls);
+         *(void **)p = obin->freelist;
+         obin->freelist = p;
+         obin->free_cnt++;
+         p = NULL;
+       } else {
+         void *np = g->allocf(g->allocd, NULL, 0, nsz);
+-        SJSlabBin *obin = &g->sj_slab.bins[ocls];
++        SJSlabBin *obin = camp_bin(g, ocls);
+         if (LJ_UNLIKELY(np == NULL))
+           lj_err_mem(L);
+         memcpy(np, p, (size_t)osz);
+         *(void **)p = obin->freelist;
+diff --git a/vm/src/lj_gc.h b/vm/src/lj_gc.h
+index 6e4b7b2cf25bf26cb11a6d56eb3396aa80dfcffa..480beeb8f956e133d62fe51e379d6d09f5764f59 100644
+--- a/vm/src/lj_gc.h
++++ b/vm/src/lj_gc.h
+@@ -184,12 +184,18 @@ LJ_FUNC void *lj_mem_realloc_nosample(lua_State *L, void *p,
+ #ifdef SJ_USE_SLAB
+ LJ_DATA const uint8_t sj_slab_sz2cls[(SJ_SLAB_MAX_SIZE >> 3) + 1];
+ LJ_DATA const uint16_t sj_slab_cls2sz[SJ_SLAB_NCLASSES];
+ LJ_FUNC void *sj_slab_refill(global_State *g, uint32_t cls);
++LJ_FUNC SJSlabBin *camp_extra_bin(global_State *g, uint32_t cls);
++static LJ_AINLINE SJSlabBin *camp_bin(global_State *g, uint32_t cls)
++{
++  return LJ_LIKELY(cls < SJ_SLAB_HOT_CLASSES) ?
++         &g->sj_slab.bins[cls] : camp_extra_bin(g, cls);
++}
+ static LJ_AINLINE void *sj_slab_alloc_fast(global_State *g, GCSize sz)
+ {
+   uint32_t cls = sj_slab_sz2cls[(sz + 7u) >> 3];
+-  SJSlabBin *bin = &g->sj_slab.bins[cls];
++  SJSlabBin *bin = camp_bin(g, cls);
+   void *p = bin->freelist;
+   lj_assertG(sz > 0 && sz <= SJ_SLAB_MAX_SIZE && sj_slab_cls2sz[cls] >= sz,
+              "bad slab size class");
+   if (LJ_LIKELY(p != NULL)) {
+@@ -208,9 +214,9 @@ static LJ_AINLINE void *sj_slab_alloc_fast(global_State *g, GCSize sz)
+ }
+ static LJ_AINLINE void sj_slab_free_raw(global_State *g, void *p, GCSize sz)
+ {
+   uint32_t cls = sj_slab_sz2cls[(sz + 7u) >> 3];
+-  SJSlabBin *bin = &g->sj_slab.bins[cls];
++  SJSlabBin *bin = camp_bin(g, cls);
+   lj_assertG(p != NULL && sz > 0 && sz <= SJ_SLAB_MAX_SIZE, "bad slab raw free");
+   *(void **)p = bin->freelist;
+   bin->freelist = p;
+   bin->free_cnt++;
+@@ -232,9 +238,9 @@ static LJ_AINLINE void lj_mem_free(global_State *g, void *p, size_t osize)
+   g->gc.total -= (GCSize)osize;
+ #ifdef SJ_USE_SLAB
+   if (LJ_LIKELY((GCSize)(osize - 1u) < (GCSize)SJ_SLAB_MAX_SIZE)) {
+     uint32_t cls = sj_slab_sz2cls[(osize + 7u) >> 3];
+-    SJSlabBin *bin = &g->sj_slab.bins[cls];
++    SJSlabBin *bin = camp_bin(g, cls);
+     lj_assertG(p != NULL, "slab free of NULL pointer");
+     *(void **)p = bin->freelist;
+     bin->freelist = p;
+     bin->free_cnt++;
+diff --git a/vm/src/lj_mjit.h b/vm/src/lj_mjit.h
+index 2d0d01494c76c8c1c8d2044c6805a12b05033103..5bd5e47afe8297e82806724d12c0911f0fcd1831 100644
+--- a/vm/src/lj_mjit.h
++++ b/vm/src/lj_mjit.h
+@@ -30,32 +30,40 @@
+ #define SJ_MJIT_F_NO_T2_FUNC	0x0800u	/* Demoted from BC_JFUNCF due to dead-exit thrash. */
+ #define SJ_MJIT_F_DEEP_CHK	0x1000u	/* Checked bytecode for framedepth >= 2 bridge safety. */
+ #define SJ_MJIT_F_DEEP_SAFE	0x2000u	/* Proven call-free & metamethod/error-free leaf proto. */
+ 
+-/* Inline Cache entry for BC_TGETS / BC_GGET / BC_TSETS / BC_GSET (32 bytes).
++/* Inline cache entry for BC_TGETS / BC_TSETS (24 bytes).
+ ** Note on mt safety: mt is ONLY compared for pointer identity against the live
+ ** t->metatable (NEVER dereferenced directly), and every fast-path hit validates
+ ** live SJ_TAB_SELFIDX_BIT, live hmask == mt_hmask (bounding mt_node_ofs), live
+ ** node->key == str, and live node->val != nil — making it 100% UAF/ABA-safe. */
+ typedef struct SJMjitIC {
+   uint32_t hmask;	/* Cached t->hmask for direct field hit. */
+   uint32_t node_ofs;	/* Cached byte offset into t->node (idx * sizeof(Node)). */
+-  uint64_t epoch;	/* Reserved / optional epoch slot. */
+   GCtab   *mt;		/* Expected live t->metatable (compared, NEVER dereferenced!). */
+   uint32_t mt_hmask;	/* Cached mt->hmask for self-indexing __index method lookup. */
+   uint32_t mt_node_ofs;	/* Cached byte offset into mt->node (bit 0 = 2-hop flag). */
+ } SJMjitIC;
+ 
+-/* Monomorphic BC_GGET Inline Cache entry (24 bytes, 100% UAF-proof without GC epoch!). */
++LJ_STATIC_ASSERT(sizeof(SJMjitIC) == 24);
++
++/* A lookup hint, never a retained environment or node pointer. The live
++** environment supplies the node array. Validate the mask, key and value. */
+ typedef struct SJMjitGGetIC {
+-  GCtab   *env;		/* Expected live fn->l.env (compared, NEVER dereferenced!). */
+-  Node    *node_base;	/* Expected live env->node (compared against live env->node!). */
+   uint32_t hmask;	/* Expected live env->hmask. */
+   uint32_t node_ofs;	/* Byte offset into live env->node. */
+ } SJMjitGGetIC;
++LJ_STATIC_ASSERT(sizeof(SJMjitGGetIC) == 8);
+ 
+ /* Direct-Bridge per-site BC_CALL inline cache entry (UAF-proof via GC epoch + direct_count). */
++/* Most bytecode CALL sites never see an external C binding. Reserve
++** one pointer per site. The optional body begins with its own site so
++** slow exits can use the same argument before and after dereference. */
++typedef struct SJMjitCallSite {
++  struct SJMjitCallIC *cache;
++} SJMjitCallSite;
+ typedef struct SJMjitCallIC {
++  SJMjitCallSite site;
+   lua_CFunction cfunc;		/* Expected fn->c.f (static text ptr, GC-safe). */
+   const void *native_fn;	/* Cached de->native_fn. */
+   uint32_t (*str_hash_fn)(const char *s, size_t len); /* Cached de->str_hash_fn. */
+   GCtab *exp_mt;		/* Expected self->metatable (valid iff epoch == sj_mjit_gc_epoch). */
+@@ -72,8 +80,9 @@ typedef struct SJMjitCallIC {
+   uint8_t ret_kind;		/* Cached de->ret_kind (SJ_DRET_*). */
+   uint8_t min_lua_args;		/* Effective min args required for arg_sig. */
+   uint8_t max_lua_args;		/* Cached de->nlua_args. */
+ } SJMjitCallIC;
++LJ_STATIC_ASSERT(sizeof(SJMjitCallSite) == 8 && offsetof(SJMjitCallIC, site) == 0);
+ 
+ /* Statistics exposed for diagnostics / benchmarks. */
+ typedef struct SJMjitStats {
+   uint64_t compiled_funcs;
+diff --git a/vm/src/lj_obj.h b/vm/src/lj_obj.h
+index 4b9d8253337ec6448542a6124a31ee39b23139a9..8a2a067e178fe1b60db09a2239cb9f95888d8493 100644
+--- a/vm/src/lj_obj.h
++++ b/vm/src/lj_obj.h
+@@ -312,8 +312,11 @@ typedef struct GCstr {
+ ** (metatable or __index target). Bit 6 marks strings ever present as own-keys on
+ ** any table whose metatable has SJ_TAB_EVER_MT | SJ_TAB_OOP_MT.
+ ** Bit 5 marks the 18 core Lua stdlib keys watched by g->sj_g_std_epoch (R31A-P5b).
+ ** Bit 0 remains the string hash algorithm selector. */
++#define CAMP_STR_EVENT_NAME      0x04u
++#define CAMP_STR_SHAPE_ROOT      0x08u
++#define CAMP_STR_HINTED          0x10u
+ #define SJ_STR_STD_GKEY		0x20u
+ #define SJ_STR_IN_OOP_INST	0x40u
+ #define SJ_STR_IN_MT		0x80u
+ #endif
+@@ -433,8 +436,15 @@ typedef struct GCproto {
+ #define PROTO_VARARG		0x02	/* Vararg function. */
+ #ifdef STARVEJIT
+ #define SJ_PROTO_HASARG		0x01	/* Vararg func has implicit local 'arg'. */
+ #define SJ_PROTO_NEEDSARG	0x02	/* Populate implicit 'arg' table on entry. */
++#define SJ_PROTO_CAMP_CTOR 0x20u /* One fixed-key constructor site per proto. */
++#define SJ_PROTO_CAMP_READY 0x10u /* Bounded record discovery finished. */
++#define SJ_PROTO_CAMP_DATA 0x08u /* Loader chunk with repeated record sites. */
++/* Provenance in the otherwise unused generation byte of a Lua-created
++** table WITHOUT a feedback slot. Never mark C scratch or compiler tables. */
++#define SJ_CAMP_LUA_EMPTY 0xb6u
++#define SJ_CAMP_RECORDS 2u /* Selective records, no general shape feedback. */
+ #define SJ_PROTO_SELF_REC	0x04	/* Proto has recorded self-recursion. */
+ #endif
+ #define PROTO_FFI		0x04	/* Uses BC_KCDATA for FFI datatypes. */
+ #define PROTO_NOJIT		0x08	/* JIT disabled for this function. */
+@@ -640,8 +650,9 @@ LJ_STATIC_ASSERT(sizeof(GCtab) == 64);
+ #define SJ_SHAPE_MAX_TRANS	32u
+ #define SJ_SHAPE_MAX_SHAPES	32767u
+ #define SJ_SHAPE_F_HAS_MM	0x01u
+ #define SJ_SHAPE_F_OOP_MARKED	0x02u
++#define SJ_SHAPE_F_CAMP_GROW    0x04u
+ 
+ typedef struct SJShapeTrans {
+   GCstr *key;
+   uint16_t next_id;
+@@ -660,13 +671,18 @@ typedef struct SJShape {
+   uint16_t ntrans;		/* Outgoing transition count (open-addressed in trans[]). */
+   uint16_t trans_cap;		/* Power-of-2 capacity of trans[] (0, 4, 8, ...). */
+   GCstr **keys;			/* nkeys GCstr* (marked as GC roots in gc_mark_gcroot). */
+   uint8_t *slot_hash;		/* Open-addressed sid & hash_mask -> slot+1 (0=empty). */
+-  SJShapeTrans *trans;		/* Outgoing key -> next_id transition table. */
++  union {
++    SJShapeTrans *trans;         /* Open addressing when trans_cap > 0. */
++    struct SJShape *single;      /* One transition needs no hash allocation. */
++  };
+   uint8_t initial_hbits;          /* Declared TNEW capacity affects rehash order. */
+   uint8_t span;                   /* End of the occupied hash positions. */
+-  uint8_t order[64];              /* Lua 5.1 node index -> slot, 0xff for holes. */
+-  uint8_t rank[SJ_SHAPE_MAX_KEYS];  /* Inverse map for next(t, key). */
++#define CAMP_COMPACT_ORDER 1
++  uint8_t order_len;              /* Allocated physical hash positions. */
++  uint8_t record_cap;             /* Nonzero on admitted final layouts. */
++  uint8_t order[];                /* order_len slot IDs, then nkeys inverse ranks. */
+ } SJShape;
+ 
+ LJ_STATIC_ASSERT(offsetof(SJShape, nilnode) == 0);
+ 
+@@ -831,17 +847,23 @@ typedef struct GCGenState {
+ #endif
+ #endif
+ } GCGenState;
+ 
++/* The ABI-visible GCstr and chain links stay full width. A bucket uses
++** one word in region mode and two words after a one-way expansion. */
++#define CAMP_REGION_HEADS 1
++typedef uint32_t CampStrHead;
++#define camp_head_bytes(g) (sizeof(CampStrHead) << (g)->str.camp_wide)
++
+ /* String interning state. */
+ typedef struct StrInternState {
+-  GCRef *tab;		/* String hash table anchors. */
++  CampStrHead *tab;	/* String hash table anchors. */
+   MSize mask;		/* String hash mask (size of hash table - 1). */
+   MSize num;		/* Number of strings in hash table. */
+   StrID id;		/* Next string ID. */
+   uint8_t idreseed;	/* String ID reseed counter. */
+   uint8_t second;	/* String interning table uses secondary hashing. */
+-  uint8_t unused1;
++  uint8_t camp_wide; /* One if this VM requires full pointer heads. */
+   uint8_t unused2;
+   LJ_ALIGN(8) uint64_t seed;	/* Random string seed. */
+ } StrInternState;
+ 
+@@ -923,9 +945,11 @@ LJ_STATIC_ASSERT(sizeof(SJTNewFB) == 32);
+ #endif
+ 
+ #if !defined(LUAJIT_USE_VALGRIND)
+ #define SJ_USE_SLAB		1
+-#define SJ_SLAB_NCLASSES	25u
++/* Preserve the original indices used by the interpreter and both JITs. */
++#define SJ_SLAB_HOT_CLASSES 25u
++#define SJ_SLAB_NCLASSES 63u
+ #define SJ_SLAB_MAX_SIZE	1600u
+ 
+ typedef struct SJSlabChunk {
+   struct SJSlabChunk *next;
+@@ -941,9 +965,9 @@ typedef struct SJSlabBin {
+   uint32_t nchunks;
+ } SJSlabBin;
+ 
+ typedef struct SJSlabState {
+-  SJSlabBin bins[SJ_SLAB_NCLASSES];
++  SJSlabBin bins[SJ_SLAB_HOT_CLASSES];
+ } SJSlabState;
+ 
+ #if LJ_64
+ LJ_STATIC_ASSERT(sizeof(SJSlabChunk) == 16);
+diff --git a/vm/src/lj_opt_mem.c b/vm/src/lj_opt_mem.c
+index 0401b49d92a1cfed2df31ef9d70a5e74de55dc76..ca189dab26b97d1bf28b946d3d622406f5b87879 100644
+--- a/vm/src/lj_opt_mem.c
++++ b/vm/src/lj_opt_mem.c
+@@ -267,9 +267,9 @@ int LJ_FASTCALL lj_opt_fwd_tptr(jit_State *J, IRRef lim)
+     ref = newref->prev;
+   }
+ #if defined(STARVEJIT) && LJ_GC64
+   /* An inlined transition publishes a new shape without a NEWREF. */
+-  if (!J2G(J)->sj_no_shape &&
++  if (J2G(J)->sj_no_shape != 1u &&
+       (fins->o == IR_HREF || fins->op2 == IRFL_TAB_NODE ||
+        fins->op2 == IRFL_TAB_FREETOP || fins->op2 == IRFL_TAB_BLOOM)) {
+     for (ref = J->chain[IR_FSTORE]; ref > lim; ref = IR(ref)->prev) {
+       IRIns *fr = IR(IR(ref)->op1);
+diff --git a/vm/src/lj_opt_sink.c b/vm/src/lj_opt_sink.c
+index 2f54676700d0db6faa2fc2a8f1f0a689c6cef338..f966f2ffa0a1bb2b9a6fd6cadb8ba3583ff83a85 100644
+--- a/vm/src/lj_opt_sink.c
++++ b/vm/src/lj_opt_sink.c
+@@ -176,8 +176,17 @@ static void sink_mark_ins(jit_State *J)
+       break;
+ #if defined(STARVEJIT) && LJ_GC64
+     case IR_CALLA:
+       if (ir->op2 == IRCALL_lj_tab_new_fb_jit) {
++        /* A sunk feedback allocation replays as TNEW(0,0). Never replay a
++        ** literal with a declared hash size that way: retain its real table. */
++        IRIns *arg = IR(ir->op1);
++        if (arg->o == IR_CARG && irref_isk(arg->op2)) {
++          IRIns *p = IR(arg->op2);
++          if ((p->o == IR_KPTR || p->o == IR_KKPTR) &&
++              (((const BCIns *)ir_kptr(p))[-1] >> 16) != 0u)
++            irt_setmark(ir->t);
++        }
+         if (irt_ismarked(ir->t) && ir->op1 >= REF_FIRST)
+           irt_setmark(IR(ir->op1)->t);
+         break;
+       }
+diff --git a/vm/src/lj_parse.c b/vm/src/lj_parse.c
+index baf3a907253b7c5ce171606897b39917fa62c3ad..9001f66460fb401a7ed1ccbd7f8d44d3efbe4bf6 100644
+--- a/vm/src/lj_parse.c
++++ b/vm/src/lj_parse.c
+@@ -3155,8 +3155,30 @@ static GCproto *fs_finish(LexState *ls)
+   fs_fixup_k(fs, pt, (void *)((char *)pt + ofsk));
+   fs_fixup_uv1(fs, pt, (uint16_t *)((char *)pt + ofsuv));
+   fs_fixup_line(fs, pt, (void *)((char *)pt + ofsli), numline);
+   fs_fixup_var(ls, pt, (uint8_t *)((char *)pt + ofsdbg), ofsvar);
++#ifdef STARVEJIT
++  /* Large mods often register functions next to their data. Count
++  ** literal sites in the loader, but validate each record independently
++  ** before reserving space. Never compile or evaluate a mod here. */
++  if (!fs->prev && pt->sizebc >= 256u && G(L)->sj_no_shape == SJ_CAMP_RECORDS) {
++    BCPos i;
++    unsigned sites = 0;
++    for (i = 1; i < pt->sizebc; i++) {
++      BCIns ins = proto_bc(pt)[i];
++      if (bc_op(ins) == BC_TNEW && !(bc_d(ins) & 0x7ffu)) {
++        uint32_t h = bc_d(ins) >> 11;
++        if ((h == SJ_TNEW_SINGLE || (h && h <= SJ_SHAPE_MAX_HBITS)) && ++sites >= 16u) {
++          pt->sj_flags |= SJ_PROTO_CAMP_DATA;
++          break;
++        }
++      }
++    }
++  }
++  if (G(L)->sj_no_shape == SJ_CAMP_RECORDS &&
++      !(pt->sj_flags & SJ_PROTO_CAMP_DATA) && pt->sizebc <= 4096u && pt->sizebc >= 5u)
++    camp_find_ctor(pt);
++#endif
+ 
+   lj_vmevent_send(G(L), BC,
+     setprotoV(V, V->top++, pt);
+   );
+diff --git a/vm/src/lj_record.c b/vm/src/lj_record.c
+index 6305380d4b639340610ec18540a8b65a3e3b5b2d..19db97c51ccd6293652544a1b51dd5e96a157f8f 100644
+--- a/vm/src/lj_record.c
++++ b/vm/src/lj_record.c
+@@ -2490,9 +2490,9 @@ static TRef rec_idx_key(jit_State *J, RecordIndex *ix, IRRef *rbref,
+     /* Guard that the hash part stays empty (for string keys with SJShape enabled,
+     ** sj_str_bloom == 0 proves zero string keys in BOTH hash and shaped tables
+     ** in 1 single 32-bit cmp, avoiding 64-bit kkptr!). */
+ #if defined(STARVEJIT) && LJ_GC64
+-    if (tref_isstr(key) && !J2G(J)->sj_no_shape) {
++    if (tref_isstr(key) && J2G(J)->sj_no_shape != 1u) {
+       TRef tmp = emitir(IRTI(IR_FLOAD), ix->tab, IRFL_TAB_BLOOM);
+       emitir(IRTGI(IR_EQ), tmp, lj_ir_kint(J, 0));
+     } else
+ #endif
+@@ -3920,8 +3920,16 @@ static TRef rec_tnew(jit_State *J, uint32_t ah)
+   uint32_t hbits = ah >> 11;
+   TRef tr;
+   if (asize == 0x7ff) asize = 0x801;
+ #if defined(STARVEJIT) && LJ_GC64
++  if ((J->pt->sj_flags & SJ_PROTO_CAMP_CTOR) &&
++      J2G(J)->sj_no_shape == SJ_CAMP_RECORDS && !asize && hbits >= 1u && hbits <= 4u &&
++      (J->pt->sj_flags >> 16) == (uint32_t)(J->pc+1-proto_bc(J->pt))) {
++    uint32_t tag = (J->pt->sj_flags >> 8) & 255u;
++    if (tag >= 130u && tag <= 144u)
++      return lj_ir_call(J, IRCALL_lj_tab_new_fb_jit,
++                        getcurrf(J), lj_ir_kptr(J, (void *)(J->pc+1)));
++  }
+   if ((ah == 0 || (!J2G(J)->sj_no_shape && asize == 0 && hbits >= 1u && hbits <= SJ_SHAPE_MAX_HBITS)) &&
+       J2G(J)->sj_tnew_presize && J2G(J)->sj_tnew_fb) {
+     uint32_t orig_hbits = hbits;
+     GCtab *tpl = lj_tab_tnew_fb_hint(J2G(J), J->fn, J->pc + 1, &asize, &hbits);
+diff --git a/vm/src/lj_state.c b/vm/src/lj_state.c
+index 5abb90f8dd78923b8ea0b1c29ee3761fa525a1b6..b958b3e259aa1db95c983191dda156298461560e 100644
+--- a/vm/src/lj_state.c
++++ b/vm/src/lj_state.c
+@@ -804,8 +804,10 @@ LUA_API lua_State *lua_newstate(lua_Alloc allocf, void *allocd)
+ #if defined(STARVEJIT) && LJ_GC64
+   {
+     const char *env = getenv("STARVEJIT_TNEW_PRESIZE");
+     const char *tenv = getenv("STARVEJIT_TNEW_TEMPLATE");
++    unsigned cap;
++    for (cap=0;cap<6;cap++) G2GG(g)->camp_ctor_fb[cap].shape_cap_cls = (uint8_t)cap;
+     if (env && env[0] == '1' && env[1] == '\0')
+       g->sj_tnew_presize = 1;
+     else
+       g->sj_tnew_presize = 0;
+@@ -821,9 +823,9 @@ LUA_API lua_State *lua_newstate(lua_Alloc allocf, void *allocd)
+         g->sj_no_shape = 0;
+       else if (senv && senv[0] == '0' && senv[1] == '\0')
+         g->sj_no_shape = 1;
+       else
+-        g->sj_no_shape = 1; /* R34A strict default gate: opt-in via STARVEJIT_SHAPE=1 */
++        g->sj_no_shape = g->sj_tnew_presize_locked ? 1u : SJ_CAMP_RECORDS;
+     }
+     /* Skeletons preinsert keys and bypass Lua 5.1's growth sequence.
+        Keep them confined to the experimental shape mode. */
+     g->sj_tnew_tpl_disabled = g->sj_no_shape || (tenv && tenv[0] == '0' && tenv[1] == '\0') ? 1 : 0;
+diff --git a/vm/src/lj_str.c b/vm/src/lj_str.c
+index 02a6de5fc4f4ed0a30c6daa5f13094fff0d1e9f7..a99c60afab1f5f0e9b434e56307c41ab26222fc7 100644
+--- a/vm/src/lj_str.c
++++ b/vm/src/lj_str.c
+@@ -11,8 +11,9 @@
+ #include "lj_err.h"
+ #include "lj_str.h"
+ #include "lj_char.h"
+ #include "lj_prng.h"
++#include "lj_dispatch.h"
+ 
+ /* -- String helpers ------------------------------------------------------ */
+ 
+ /* Ordered compare of strings. Assumes string data is 4-byte aligned. */
+@@ -158,12 +159,13 @@ static LJ_NOINLINE StrHash hash_dense(uint64_t seed, StrHash h,
+ 
+ #define LJ_STR_MAXCOLL		32
+ 
+ /* Resize the string interning hash table (grow and shrink). */
++LJ_FUNC uint64_t camp_string_plan(uint32_t slots);
+ void lj_str_resize(lua_State *L, MSize newmask)
+ {
+   global_State *g = G(L);
+-  GCRef *newtab, *oldtab = g->str.tab;
++  CampStrHead *newtab, *oldtab = g->str.tab;
+   MSize i, newwords = (newmask >> 5) + 1;
+ 
+   /* No resizing during GC traversal or if already too big. */
+   if (g->gc.state == GCSsweepstring || newmask >= LJ_MAX_STRTAB-1)
+@@ -176,76 +178,77 @@ void lj_str_resize(lua_State *L, MSize newmask)
+ 	   (newwords - oldwords) * sizeof(uint32_t));
+     g->gcgen.strdirty_words = newwords;
+   }
+ 
+-  newtab = lj_mem_newvec_t(L, newmask+1, GCRef, SJ_PROF_ALLOC_STR);
+-  memset(newtab, 0, (newmask+1)*sizeof(GCRef));
++  newtab = lj_mem_newt_t(L, (newmask+1)*camp_head_bytes(g), CampStrHead, SJ_PROF_ALLOC_STR);
++  memset(newtab, 0, (newmask+1)*camp_head_bytes(g));
+   memset(g->gcgen.strdirty, 0, newwords * sizeof(uint32_t));
+ 
+ #if LUAJIT_SECURITY_STRHASH
+   /* Check which chains need secondary hashes. */
+   if (g->str.second) {
+     int newsecond = 0;
+     /* Compute primary chain lengths. */
+     for (i = g->str.mask; i != ~(MSize)0; i--) {
+-      GCobj *o = (GCobj *)(gcrefu(oldtab[i]) & ~(uintptr_t)1);
++      GCobj *o = (GCobj *)(camp_head(oldtab, i) & ~(uintptr_t)1);
+       while (o) {
+ 	GCstr *s = gco2str(o);
+ 	MSize hash = (s->hashalg & 1u) ? hash_sparse(g->str.seed, strdata(s), s->len) :
+ 				  s->hash;
+ 	hash &= newmask;
+-	setgcrefp(newtab[hash], gcrefu(newtab[hash]) + 1);
++	/* This pass stores raw counters, never pointer encodings. */
++	(*camp_cell(g, newtab, hash))++;
+ 	o = gcnext(o);
+       }
+     }
+     /* Mark secondary chains. */
+     for (i = newmask; i != ~(MSize)0; i--) {
+-      int secondary = gcrefu(newtab[i]) > LJ_STR_MAXCOLL;
++      int secondary = *camp_cell(g, newtab, i) > LJ_STR_MAXCOLL;
+       newsecond |= secondary;
+-      setgcrefp(newtab[i], secondary);
++      *camp_cell(g, newtab, i) = (uint32_t)secondary;
+     }
+     g->str.second = newsecond;
+   }
+ #endif
+ 
+   /* Reinsert all strings from the old table into the new table. */
+   for (i = g->str.mask; i != ~(MSize)0; i--) {
+-    GCobj *o = (GCobj *)(gcrefu(oldtab[i]) & ~(uintptr_t)1);
++    GCobj *o = (GCobj *)(camp_head(oldtab, i) & ~(uintptr_t)1);
+     while (o) {
+       GCobj *next = gcnext(o);
+       GCstr *s = gco2str(o);
+       MSize hash = s->hash;
+ #if LUAJIT_SECURITY_STRHASH
+       uintptr_t u;
+       if (LJ_LIKELY(!(s->hashalg & 1u))) {  /* String hashed with primary hash. */
+ 	hash &= newmask;
+-	u = gcrefu(newtab[hash]);
++	u = camp_head(newtab, hash);
+ 	if (LJ_UNLIKELY(u & 1)) {  /* Switch string to secondary hash. */
+ 	  s->hash = hash = hash_dense(g->str.seed, s->hash, strdata(s), s->len);
+ 	  s->hashalg |= 1u;
+ 	  hash &= newmask;
+-	  u = gcrefu(newtab[hash]);
++	  u = camp_head(newtab, hash);
+ 	}
+       } else {  /* String hashed with secondary hash. */
+ 	MSize shash = hash_sparse(g->str.seed, strdata(s), s->len);
+-	u = gcrefu(newtab[shash & newmask]);
++	u = camp_head(newtab, shash & newmask);
+ 	if (u & 1) {
+ 	  hash &= newmask;
+-	  u = gcrefu(newtab[hash]);
++	  u = camp_head(newtab, hash);
+ 	} else {  /* Revert string back to primary hash. */
+ 	  s->hash = shash;
+ 	  s->hashalg &= (uint8_t)~1u;
+ 	  hash = (shash & newmask);
+ 	}
+       }
+       /* NOBARRIER: The string table is a GC root. */
+       setgcrefp(o->gch.nextgc, (u & ~(uintptr_t)1));
+-      setgcrefp(newtab[hash], ((uintptr_t)o | (u & 1)));
++      camp_sethead(newtab, hash, ((uintptr_t)o | (u & 1)));
+ #else
+       hash &= newmask;
+       /* NOBARRIER: The string table is a GC root. */
+-      setgcrefr(o->gch.nextgc, newtab[hash]);
+-      setgcref(newtab[hash], o);
++      setgcrefp(o->gch.nextgc, camp_head(newtab, hash));
++      camp_sethead(newtab, hash, o);
+ #endif
+       if (!isblack(o))
+ 	lj_gc_strdirty(g, hash);
+       o = next;
+@@ -255,8 +258,13 @@ void lj_str_resize(lua_State *L, MSize newmask)
+   /* Free old table and replace with new table. */
+   lj_str_freetab(g);
+   g->str.tab = newtab;
+   g->str.mask = newmask;
++  {
++    uint64_t limits = camp_string_plan(newmask+1u);
++    G2GG(g)->camp_str_grow = (uint32_t)limits;
++    G2GG(g)->camp_str_shrink = (uint32_t)(limits >> 32);
++  }
+   if (newwords < g->gcgen.strdirty_words) {
+     lj_mem_reallocvec(L, g->gcgen.strdirty, g->gcgen.strdirty_words, newwords, uint32_t);
+     g->gcgen.strdirty_words = newwords;
+   }
+@@ -268,12 +276,12 @@ static LJ_NOINLINE GCstr *lj_str_rehash_chain(lua_State *L, StrHash hashc,
+ 					      const char *str, MSize len)
+ {
+   global_State *g = G(L);
+   int ow = g->gc.state == GCSsweepstring ? otherwhite(g) : 0;  /* Sweeping? */
+-  GCRef *strtab = g->str.tab;
++  CampStrHead *strtab = g->str.tab;
+   MSize strmask = g->str.mask;
+-  GCobj *o = gcref(strtab[hashc & strmask]);
+-  setgcrefp(strtab[hashc & strmask], (void *)((uintptr_t)1));
++  GCobj *o = (GCobj *)camp_head(strtab, hashc & strmask);
++  camp_sethead(strtab, hashc & strmask, (void *)((uintptr_t)1));
+   g->str.second = 1;
+   while (o) {
+     uintptr_t u;
+     GCobj *next = gcnext(o);
+@@ -307,11 +315,11 @@ static LJ_NOINLINE GCstr *lj_str_rehash_chain(lua_State *L, StrHash hashc,
+       s->hashalg |= 1u;
+     }
+     /* Rechain. */
+     hash &= strmask;
+-    u = gcrefu(strtab[hash]);
++    u = camp_head(strtab, hash);
+     setgcrefp(o->gch.nextgc, (u & ~(uintptr_t)1));
+-    setgcrefp(strtab[hash], ((uintptr_t)o | (u & 1)));
++    camp_sethead(strtab, hash, ((uintptr_t)o | (u & 1)));
+     if (!isblack(o))
+       lj_gc_strdirty(g, hash);
+     o = next;
+   }
+@@ -341,15 +349,35 @@ static StrID sj_lua51_strhash(const char *str, MSize len)
+   return (StrID)h;
+ }
+ #endif
+ 
++/* A custom allocator may scatter strings across more than 63 regions.
++** Allocate before switching, so OOM leaves the old table and chains valid.
++** The provisional string is released by the caller before this can throw. */
++static LJ_NOINLINE void camp_expand_index(lua_State *L)
++{
++  global_State *g = G(L);
++  size_t n = g->str.mask + 1u;
++  uintptr_t *wide = lj_mem_newvec_t(L, n, uintptr_t, SJ_PROF_ALLOC_STR);
++  camp_widen_heads(wide, g->str.tab, n, G2GG(g)->camp_bases);
++  lj_str_freetab(g);
++  g->str.tab = (CampStrHead *)wide;
++  g->str.camp_wide = 1;
++}
++
+ /* Allocate a new string and add to string interning table. */
+ static GCstr *lj_str_alloc(lua_State *L, const char *str, MSize len,
+ 			   StrHash hash, int hashalg)
+ {
+   GCstr *s = lj_mem_newt_t(L, lj_str_size(len), GCstr, SJ_PROF_ALLOC_STR);
+   global_State *g = G(L);
+   uintptr_t u;
++  if (!g->str.camp_wide && LJ_UNLIKELY(((uintptr_t)s & 7u) ||
++      camp_region_index(g, (uintptr_t)s, 1) >= 64u)) {
++    lj_mem_free(g, s, lj_str_size(len));
++    camp_expand_index(L);
++    s = lj_mem_newt_t(L, lj_str_size(len), GCstr, SJ_PROF_ALLOC_STR);
++  }
+   newwhite(g, s);
+   s->gct = ~LJ_TSTR;
+   s->len = len;
+   s->hash = hash;
+@@ -373,14 +401,14 @@ static GCstr *lj_str_alloc(lua_State *L, const char *str, MSize len,
+   *(uint32_t *)(strdatawr(s)+(len & ~(MSize)3)) = 0;
+   memcpy(strdatawr(s), str, len);
+   /* Add to string hash table. */
+   hash &= g->str.mask;
+-  u = gcrefu(g->str.tab[hash]);
++  u = camp_head(g->str.tab, hash);
+   setgcrefp(s->nextgc, (u & ~(uintptr_t)1));
+   /* NOBARRIER: The string table is a GC root. */
+-  setgcrefp(g->str.tab[hash], ((uintptr_t)s | (u & 1)));
++  camp_sethead(g->str.tab, hash, ((uintptr_t)s | (u & 1)));
+   lj_gc_strdirty(g, hash);
+-  if (g->str.num++ > g->str.mask)  /* Allow a 100% load factor. */
++  if (++g->str.num > G2GG(g)->camp_str_grow)
+     lj_str_resize(L, (g->str.mask<<1)+1);  /* Grow string table. */
+   return s;  /* Return newly interned string. */
+ }
+ 
+@@ -393,14 +421,14 @@ GCstr *lj_str_new(lua_State *L, const char *str, size_t lenx)
+     StrHash hash = hash_sparse(g->str.seed, str, len);
+     MSize coll = 0;
+     int hashalg = 0;
+     /* Check if the string has already been interned. */
+-    GCobj *o = gcref(g->str.tab[hash & g->str.mask]);
++    GCobj *o = (GCobj *)camp_head(g->str.tab, hash & g->str.mask);
+ #if LUAJIT_SECURITY_STRHASH
+     if (LJ_UNLIKELY((uintptr_t)o & 1)) {  /* Secondary hash for this chain? */
+       hashalg = 1;
+       hash = hash_dense(g->str.seed, hash, str, len);
+-      o = (GCobj *)(gcrefu(g->str.tab[hash & g->str.mask]) & ~(uintptr_t)1);
++      o = (GCobj *)(camp_head(g->str.tab, hash & g->str.mask) & ~(uintptr_t)1);
+     }
+ #endif
+     while (o != NULL) {
+       GCstr *sx = gco2str(o);
+@@ -434,19 +462,19 @@ GCstr *lj_str_new(lua_State *L, const char *str, size_t lenx)
+ 
+ #ifdef STARVEJIT
+ /* Zero-allocation, zero-GC, zero-throw read-only lookup in g->str.tab.
+ ** Resurrects dead interned strings in place; returns NULL if not interned. */
+-GCstr *lj_str_find_interned(lua_State *L, const char *str, size_t lenx)
++static GCstr *camp_find_interned_slow(lua_State *L, const char *str, size_t lenx)
+ {
+   global_State *g = G(L);
+   if (lenx - 1 < LJ_MAX_STR - 1) {
+     MSize len = (MSize)lenx;
+     StrHash hash = hash_sparse(g->str.seed, str, len);
+-    GCobj *o = gcref(g->str.tab[hash & g->str.mask]);
++    GCobj *o = (GCobj *)camp_head(g->str.tab, hash & g->str.mask);
+ #if LUAJIT_SECURITY_STRHASH
+     if (LJ_UNLIKELY((uintptr_t)o & 1)) {
+       hash = hash_dense(g->str.seed, hash, str, len);
+-      o = (GCobj *)(gcrefu(g->str.tab[hash & g->str.mask]) & ~(uintptr_t)1);
++      o = (GCobj *)(camp_head(g->str.tab, hash & g->str.mask) & ~(uintptr_t)1);
+     }
+ #endif
+     while (o != NULL) {
+       GCstr *sx = gco2str(o);
+@@ -466,13 +494,65 @@ GCstr *lj_str_find_interned(lua_State *L, const char *str, size_t lenx)
+       return NULL;
+     return &g->strempty;
+   }
+ }
++
++/* Cache only short, immutable, already-interned names. No negative
++** results, field values, external C pointers or unrooted table keys.
++** On replacement both strings may carry the bit; invalidate by identity. */
++static LJ_AINLINE GCstr **camp_name_slot(global_State *g, const char *s, size_t n)
++{
++  uint32_t h = (uint32_t)n * 131u ^ (uint8_t)s[0] * 29u ^
++               (uint8_t)s[n >> 1] * 11u ^ (uint8_t)s[n - 1] * 7u;
++  return &G2GG(g)->camp_names[h & 255u];
++}
++
++static LJ_AINLINE GCstr *camp_lookup_name(lua_State *L, const char *p,
++                                          size_t len, int create)
++{
++  global_State *g = G(L);
++  GCstr **slot = NULL;
++  GCstr *s;
++  if (len - 1u < 64u) {
++    slot = camp_name_slot(g, p, len);
++    s = *slot;
++    if (s && s->len == len && !isdead(g, obj2gco(s)) &&
++        memcmp(strdata(s), p, len) == 0)
++      return s;
++  }
++  /* Leave resurrection, dirty-bucket tracking and allocation to the VM. */
++  s = create ? lj_str_new(L, p, len) : camp_find_interned_slow(L, p, len);
++  if (slot && s) {
++    s->hashalg |= (uint8_t)CAMP_STR_HINTED;
++    *slot = s;
++  }
++  return s;
++}
++
++GCstr *camp_api_name(lua_State *L, const char *p, size_t len)
++{
++  return camp_lookup_name(L, p, len, 1);
++}
++
++GCstr *lj_str_find_interned(lua_State *L, const char *p, size_t len)
++{
++  return camp_lookup_name(L, p, len, 0);
++}
+ #endif
+ 
+ void LJ_FASTCALL lj_str_free(global_State *g, GCstr *s)
+ {
+ #ifdef STARVEJIT
++  if (LJ_UNLIKELY(s->hashalg & CAMP_STR_EVENT_NAME)) {
++    unsigned i;
++    for (i = 0; i < 10; i++) {
++      if (G2GG(g)->camp_events[i] == s) G2GG(g)->camp_events[i] = NULL;
++    }
++  }
++  if (LJ_UNLIKELY(s->hashalg & CAMP_STR_HINTED)) {
++    GCstr **slot = camp_name_slot(g, strdata(s), s->len);
++    if (*slot == s) *slot = NULL;
++  }
+   if (LJ_UNLIKELY(g->sj_prop_pkey == s)) {
+     g->sj_prop_pkey = NULL;
+     g->sj_prop_env = NULL;
+     g->sj_prop_builtins_ok = 0;
+diff --git a/vm/src/lj_str.h b/vm/src/lj_str.h
+index 32297e97a0ed5ba07efff4509fc06fd99016a763..48f0eb14a066f6f9366b54d4de713c32d9ebda7e 100644
+--- a/vm/src/lj_str.h
++++ b/vm/src/lj_str.h
+@@ -20,14 +20,16 @@ LJ_FUNC int lj_str_haspattern(GCstr *s);
+ /* String interning. */
+ LJ_FUNC void lj_str_resize(lua_State *L, MSize newmask);
+ LJ_FUNCA GCstr *lj_str_new(lua_State *L, const char *str, size_t len);
+ #ifdef STARVEJIT
++LJ_FUNC GCstr *camp_api_name(lua_State *L, const char *str, size_t len);
++#define camp_api_namez(L, s) (camp_api_name(L, s, strlen(s)))
+ LJ_FUNC GCstr *lj_str_find_interned(lua_State *L, const char *str, size_t len);
+ #endif
+ LJ_FUNC void LJ_FASTCALL lj_str_free(global_State *g, GCstr *s);
+ LJ_FUNC void LJ_FASTCALL lj_str_init(lua_State *L);
+ #define lj_str_freetab(g) \
+-  (lj_mem_freevec(g, g->str.tab, g->str.mask+1, GCRef))
++  (lj_mem_free(g, g->str.tab, (GCSize)(g->str.mask+1u)*camp_head_bytes(g)))
+ 
+ #define lj_str_newz(L, s)	(lj_str_new(L, s, strlen(s)))
+ #define lj_str_newlit(L, s)	(lj_str_new(L, "" s, sizeof(s)-1))
+ #define lj_str_size(len)	(sizeof(GCstr) + (((len)+4) & ~(MSize)3))
+diff --git a/vm/src/lj_tab.c b/vm/src/lj_tab.c
+index bb245cd321545119ef82c625f393099d451c117d..17354468566fab921a580e0f5649827af6d72d98 100644
+--- a/vm/src/lj_tab.c
++++ b/vm/src/lj_tab.c
+@@ -304,8 +304,9 @@ GCtab *lj_tab_new_ctor(lua_State *L, uint32_t asize, uint32_t hbits)
+ {
+   GCtab *t = lj_tab_new(L, asize, sj_tnew_hbits(hbits));
+ #if LJ_GC64
+   if (hbits == SJ_TNEW_SINGLE) t->sj_freetop_ofs = 0;
++  if (!asize && !hbits) t->sj_fb_gen = SJ_CAMP_LUA_EMPTY;
+ #endif
+   return t;
+ }
+ 
+@@ -436,25 +437,32 @@ static void sj_shape_layout(global_State *g, const SJShape *sh, GCtab *t, Node *
+   }
+   if (n == 1 && !sh->initial_hbits) t->sj_freetop_ofs = 0;
+ }
+ 
++LJ_FUNC uint32_t camp_shape_index(uint8_t *, const void *, size_t, size_t);
++
+ static void sj_shape_order(global_State *g, SJShape *sh)
+ {
+   GCtab layout;
+   Node node[64];
+-  uint32_t i;
+   LJ_STATIC_ASSERT(SJ_SHAPE_MAX_KEYS <= 64);
++  LJ_STATIC_ASSERT(sizeof(Node) == 24 && offsetof(Node, val) == 0);
+   sj_shape_layout(g, sh, &layout, node);
+-  /* Keep the cursor a physical node index even across unshaping in GC. */
+-  memset(sh->order, 0xff, sizeof(sh->order));
+-  for (i = 0; i <= layout.hmask; i++) {
+-    if (!tvisnil(&node[i].val)) {
+-      uint8_t slot = (uint8_t)node[i].val.u64;
+-      sh->rank[slot] = (uint8_t)i;
+-      sh->order[i] = slot;
+-      sh->span = (uint8_t)(i+1);
+-    }
+-  }
++  lj_assertG(sh->order_len == layout.hmask+1u, "shape layout size");
++  sh->span = (uint8_t)camp_shape_index(sh->order, node, sh->order_len, sh->nkeys);
++}
++
++/* Keep the offset used by generated iteration code fixed. The inline
++** forward map only needs the real hash capacity, followed by n ranks. */
++static size_t camp_shape_head(uint32_t nk, uint32_t olen)
++{
++  size_t end = offsetof(SJShape, order) + olen + nk;
++  return ((end + sizeof(void *) - 1u) & ~(sizeof(void *) - 1u));
++}
++
++static size_t camp_shape_bytes(uint32_t nk, uint32_t olen, size_t hsz)
++{
++  return camp_shape_head(nk, olen) + (nk > 8u ? nk * sizeof(GCstr *) : 0u) + hsz;
+ }
+ 
+ static SJShape *sj_shape_alloc_node(global_State *g, uint16_t parent_id,
+                                     uint8_t nkeys, GCstr *const *keys,
+@@ -462,45 +470,66 @@ static SJShape *sj_shape_alloc_node(global_State *g, uint16_t parent_id,
+ {
+   GG_State *GG = G2GG(g);
+   SJShape *sh;
+   uint16_t id;
++  uint32_t hsz = 0, olen = 0;
++  size_t bytes;
+   if (GG->sj_shape_count + 1u >= SJ_SHAPE_MAX_SHAPES)
+     return NULL;
+   if (GG->sj_shape_count + 1u >= GG->sj_shape_cap) {
+     uint32_t old_cap = GG->sj_shape_cap;
+     uint32_t new_cap = old_cap ? (old_cap << 1) : 64u;
+     SJShape **np;
+     if (new_cap > SJ_SHAPE_MAX_SHAPES) new_cap = SJ_SHAPE_MAX_SHAPES;
+     np = (SJShape **)g->allocf(g->allocd, GG->sj_shapes,
+-                               (size_t)old_cap * sizeof(SJShape *),
+-                               (size_t)new_cap * sizeof(SJShape *));
++                               (size_t)old_cap * (sizeof(SJShape *) + sizeof(GCstr *)),
++                               (size_t)new_cap * (sizeof(SJShape *) + sizeof(GCstr *)));
+     if (!np) return NULL;
++    /* Each new shape introduces at most one key. Move this tail before
++    ** zeroing the larger index. No key or shape object is moved. */
++    GG->camp_shape_roots = (GCstr **)(np + new_cap);
++    if (GG->camp_root_count)
++      memmove(GG->camp_shape_roots, np + old_cap,
++              (size_t)GG->camp_root_count * sizeof(GCstr *));
+     memset(np + old_cap, 0, (size_t)(new_cap - old_cap) * sizeof(SJShape *));
+     GG->sj_shapes = np;
+     GG->sj_shape_cap = (uint16_t)new_cap;
+   }
+-  sh = (SJShape *)g->allocf(g->allocd, NULL, 0, sizeof(SJShape));
++  if (nkeys) {
++    hsz = 2u;
++    while (hsz < (uint32_t)nkeys * 2u) hsz <<= 1;
++  }
++  if (nkeys) {
++    uint32_t hb = hsize2hbits(nkeys);
++    uint32_t init = GG->sj_shapes[parent_id]->initial_hbits;
++    olen = 1u << (hb > init ? hb : init);
++  }
++  bytes = camp_shape_bytes(nkeys, olen, hsz);
++  sh = (SJShape *)g->allocf(g->allocd, NULL, 0, bytes);
+   if (!sh) return NULL;
+-  memset(sh, 0, sizeof(SJShape));
++  memset(sh, 0, bytes);
+   setnilV(&sh->nilnode.val);
+   setnilV(&sh->nilnode.key);
+   setmref(sh->nilnode.next, NULL);
+   if (nkeys > 0) {
+-    uint32_t hsz = 2u, i;
+-    while (hsz < (uint32_t)nkeys * 2u) hsz <<= 1;
+-    if (hsz > 128u) hsz = 128u;
+-    sh->keys = (GCstr **)g->allocf(g->allocd, NULL, 0, (size_t)nkeys * sizeof(GCstr *));
+-    sh->slot_hash = (uint8_t *)g->allocf(g->allocd, NULL, 0, hsz);
+-    if (!sh->keys || !sh->slot_hash) {
+-      if (sh->keys) g->allocf(g->allocd, sh->keys, (size_t)nkeys * sizeof(GCstr *), 0);
+-      if (sh->slot_hash) g->allocf(g->allocd, sh->slot_hash, hsz, 0);
+-      g->allocf(g->allocd, sh, sizeof(SJShape), 0);
+-      return NULL;
++    uint32_t i;
++    GCstr *last = keys[nkeys-1u];
++    uint8_t *tail = (uint8_t *)sh + camp_shape_head(nkeys, olen);
++    sh->keys = sh->inline_keys;
++    if (nkeys > 8u) {
++      sh->keys = (GCstr **)tail;
++      tail += nkeys * sizeof(GCstr *);
++      memcpy(sh->inline_keys, keys, sizeof(sh->inline_keys));
++    }
++    memcpy(sh->keys, keys, nkeys * sizeof(GCstr *));
++    sh->slot_hash = tail;
++    /* By construction every prefix belongs to a permanent parent.
++    ** The outgoing edge's key equals the child's final key. No further
++    ** allocation can fail between publishing this root and the shape. */
++    if (!(last->hashalg & CAMP_STR_SHAPE_ROOT)) {
++      last->hashalg |= (uint8_t)CAMP_STR_SHAPE_ROOT;
++      GG->camp_shape_roots[GG->camp_root_count++] = last;
+     }
+-    memcpy(sh->keys, keys, (size_t)nkeys * sizeof(GCstr *));
+-    for (i = 0; i < nkeys && i < 8u; i++)
+-      sh->inline_keys[i] = keys[i];
+-    memset(sh->slot_hash, 0, hsz);
+     sh->hash_mask = (uint8_t)(hsz - 1u);
+     for (i = 0; i < nkeys; i++) {
+       uint32_t idx = keys[i]->sid & sh->hash_mask;
+       while (sh->slot_hash[idx] != 0)
+@@ -512,8 +541,9 @@ static SJShape *sj_shape_alloc_node(global_State *g, uint16_t parent_id,
+   sh->id = id;
+   sh->parent_id = parent_id;
+   sh->nkeys = nkeys;
+   sh->initial_hbits = parent_id ? GG->sj_shapes[parent_id]->initial_hbits : (uint8_t)(id-1);
++  sh->order_len = (uint8_t)olen;
+   if (nkeys) sj_shape_order(g, sh);
+   sh->str_bloom = bloom;
+   sh->flags = flags;
+   GG->sj_shapes[id] = sh;
+@@ -523,10 +553,11 @@ static SJShape *sj_shape_alloc_node(global_State *g, uint16_t parent_id,
+ static SJShape *sj_shape_get_root(global_State *g)
+ {
+   GG_State *GG = G2GG(g);
+   /* An empty {} and a record literal can acquire identical keys yet
+-  ** traverse in different orders. Reserve root IDs 1..5 by initial hbits. */
+-  while (GG->sj_shape_count <= SJ_SHAPE_MAX_HBITS)
++  ** traverse in different orders. IDs 1..5 remain unchanged. ID 6
++  ** represents a live 16 -> 32 bucket growth, never a literal. */
++  while (GG->sj_shape_count <= SJ_SHAPE_MAX_HBITS + 1u)
+     if (!sj_shape_alloc_node(g, 0, 0, NULL, 0, 0)) return NULL;
+   return GG->sj_shapes[1];
+ }
+ 
+@@ -537,17 +568,17 @@ void sj_shape_freeall(global_State *g)
+   if (!GG->sj_shapes) return;
+   for (i = 1u; i <= GG->sj_shape_count; i++) {
+     SJShape *sh = GG->sj_shapes[i];
+     if (!sh) continue;
+-    if (sh->keys)
+-      g->allocf(g->allocd, sh->keys, (size_t)sh->nkeys * sizeof(GCstr *), 0);
+-    if (sh->slot_hash)
+-      g->allocf(g->allocd, sh->slot_hash, (size_t)sh->hash_mask + 1u, 0);
+-    if (sh->trans)
++    if (sh->trans_cap)
+       g->allocf(g->allocd, sh->trans, (size_t)sh->trans_cap * sizeof(SJShapeTrans), 0);
+-    g->allocf(g->allocd, sh, sizeof(SJShape), 0);
++    g->allocf(g->allocd, sh, camp_shape_bytes(sh->nkeys, sh->order_len,
++              sh->nkeys ? (size_t)sh->hash_mask + 1u : 0u), 0);
+   }
+-  g->allocf(g->allocd, GG->sj_shapes, (size_t)GG->sj_shape_cap * sizeof(SJShape *), 0);
++  g->allocf(g->allocd, GG->sj_shapes,
++            (size_t)GG->sj_shape_cap * (sizeof(SJShape *) + sizeof(GCstr *)), 0);
++  GG->camp_shape_roots = NULL;
++  GG->camp_root_count = 0;
+   GG->sj_shapes = NULL;
+   GG->sj_shape_count = 0;
+   GG->sj_shape_cap = 0;
+ }
+@@ -561,9 +592,9 @@ int32_t sj_shape_find_slot(const SJShape *sh, const GCstr *key)
+   mask = (uint32_t)sh->hash_mask;
+   idx = key->sid & mask;
+   while ((ent = sh->slot_hash[idx]) != 0) {
+     uint32_t slot = (uint32_t)ent - 1u;
+-    if (LJ_LIKELY(sh->keys[slot] == key))
++    if (LJ_LIKELY((slot < 8u ? sh->inline_keys[slot] : sh->keys[slot]) == key))
+       return (int32_t)slot;
+     idx = (idx + 1u) & mask;
+   }
+   return -1;
+@@ -588,9 +619,13 @@ static LJ_AINLINE uint32_t sj_shape_max_trans(uint8_t nkeys)
+ 
+ SJShape *sj_shape_find_transition(global_State *g, const SJShape *sh, const GCstr *key)
+ {
+   GG_State *GG = G2GG(g);
+-  if (sh->trans_cap > 0) {
++  if (sh->trans_cap == 0) {
++    SJShape *child = sh->single;
++    return child && child->keys[sh->nkeys] == key ? child : NULL;
++  }
++  {
+     uint32_t mask = (uint32_t)sh->trans_cap - 1u;
+     uint32_t idx = key->sid & mask;
+     while (sh->trans[idx].key != NULL) {
+       if (sh->trans[idx].key == key)
+@@ -600,22 +635,28 @@ SJShape *sj_shape_find_transition(global_State *g, const SJShape *sh, const GCst
+   }
+   return NULL;
+ }
+ 
+-static SJShape *sj_shape_transition(global_State *g, SJShape *sh, GCstr *key)
++static SJShape *camp_build_transition(global_State *g, SJShape *sh, GCstr *key, int train)
+ {
+   SJShape *known;
+   uint32_t max_tr;
+   if (LJ_UNLIKELY(sh->dict_only || sh->nkeys >= SJ_SHAPE_MAX_KEYS))
+     return NULL;
+   known = sj_shape_find_transition(g, sh, key);
+   if (known) return known;
++  /* Keep the existing literal budget independent from learned instances. */
++  if (g->sj_no_shape == SJ_CAMP_RECORDS) {
++    GG_State *GG = G2GG(g);
++    if (!train || (train == 2 ? GG->camp_dynamic_nodes >= 4096u :
++        GG->sj_shape_count >= 768u + GG->camp_dynamic_nodes)) return NULL;
++  }
+   max_tr = sj_shape_max_trans(sh->nkeys);
+   if (sh->ntrans >= max_tr) {
+-    sh->dict_only = 1u;
++    if (train != 2) sh->dict_only = 1u;
+     return NULL;
+   }
+-  if ((uint32_t)(sh->ntrans + 1u) * 4u > (uint32_t)sh->trans_cap * 3u) {
++  if (sh->ntrans && (uint32_t)(sh->ntrans + 1u) * 4u > (uint32_t)sh->trans_cap * 3u) {
+     uint32_t old_c = sh->trans_cap;
+     uint32_t new_c = old_c ? (old_c << 1) : 4u;
+     SJShapeTrans *nt = (SJShapeTrans *)g->allocf(g->allocd, NULL, 0,
+                                                  (size_t)new_c * sizeof(SJShapeTrans));
+@@ -631,8 +672,14 @@ static SJShape *sj_shape_transition(global_State *g, SJShape *sh, GCstr *key)
+           nt[idx] = sh->trans[i];
+         }
+       }
+       g->allocf(g->allocd, sh->trans, (size_t)old_c * sizeof(SJShapeTrans), 0);
++    } else {
++      SJShape *child = sh->single;
++      GCstr *ek = child->keys[sh->nkeys];
++      uint32_t pos = ek->sid & (new_c - 1u);
++      nt[pos].key = ek;
++      nt[pos].next_id = child->id;
+     }
+     sh->trans = nt;
+     sh->trans_cap = (uint16_t)new_c;
+   }
+@@ -647,8 +694,14 @@ static SJShape *sj_shape_transition(global_State *g, SJShape *sh, GCstr *key)
+     if (nk > 0) memcpy(kbuf, sh->keys, (size_t)nk * sizeof(GCstr *));
+     kbuf[nk] = key;
+     next = sj_shape_alloc_node(g, sh->id, (uint8_t)(nk + 1u), kbuf, bloom, flags);
+     if (!next) return NULL;
++    if (train == 2) G2GG(g)->camp_dynamic_nodes++;
++    if (!sh->ntrans) {
++      sh->single = next;
++      sh->ntrans = 1;
++      return next;
++    }
+     mask = (uint32_t)sh->trans_cap - 1u;
+     idx = key->sid & mask;
+     while (sh->trans[idx].key != NULL) idx = (idx + 1u) & mask;
+     sh->trans[idx].key = key;
+@@ -657,8 +710,52 @@ static SJShape *sj_shape_transition(global_State *g, SJShape *sh, GCstr *key)
+     return next;
+   }
+ }
+ 
++LJ_FUNC uint32_t camp_growth_plan(uint64_t *, const uintptr_t *, uint32_t);
++LJ_FUNC uint32_t camp_has_hole(const void *, uint32_t);
++
++/* Learn storage only. Do not materialize any future field. A chain that
++** already reached the end of the next small size class without branching
++** can skip one intermediate copy. Leave large and literal sizes exact. */
++static LJ_AINLINE uint32_t camp_append_class(const SJShape *next)
++{
++  uint32_t cls = sj_shape_cap_to_cls(next->nkeys);
++  if ((next->flags & SJ_SHAPE_F_CAMP_GROW) && cls < 3u) {
++    uint32_t goal = sj_shape_caps[cls+1u];
++    while (next->nkeys < goal) {
++      if (next->trans_cap || !next->single) return cls;
++      next = next->single;
++    }
++    return cls+1u;
++  }
++  return cls;
++}
++
++static LJ_AINLINE int camp_field_key(const GCstr *s)
++{
++  return s->len && s->len <= 64u &&
++         !(s->len >= 2u && strdata(s)[0] == '_' && strdata(s)[1] == '_');
++}
++
++static SJShape *sj_shape_transition(global_State *g, SJShape *sh, GCstr *key)
++{
++  if ((sh->flags & SJ_SHAPE_F_CAMP_GROW) && g->sj_no_shape == SJ_CAMP_RECORDS) {
++    SJShape *next = sj_shape_find_transition(g, sh, key);
++    if (!next && sh->nkeys < 32u && sh->ntrans < 16u && camp_field_key(key)) {
++      uintptr_t pair[2];
++      pair[0] = sh->id;
++      pair[1] = ((uintptr_t)key->len << 32) | key->sid;
++      if (camp_growth_plan(G2GG(g)->camp_growth, pair, 2))
++        next = camp_build_transition(g, sh, key, 2);
++    }
++    if (next && !(next->flags & SJ_SHAPE_F_CAMP_GROW))
++      next->flags |= SJ_SHAPE_F_CAMP_GROW;
++    return next;
++  }
++  return camp_build_transition(g, sh, key, 0);
++}
++
+ static GCtab *sj_tab_new_shaped(lua_State *L, uint32_t cap_cls, uint32_t initial_hbits)
+ {
+   global_State *g = G(L);
+   GG_State *GG = G2GG(g);
+@@ -801,11 +898,12 @@ void sj_tab_unshape(lua_State *L, GCtab *t)
+ }
+ 
+ /* Adding a new key after a deletion can recycle a tombstone. Such a
+ ** transition depends on values, so it cannot use the shared shape alone. */
+-static int sj_shape_has_hole(GCtab *t, uint32_t n)
++static LJ_AINLINE int sj_shape_has_hole(GCtab *t, uint32_t n)
+ {
+   uint32_t i;
++  if (n >= 8u) return (int)camp_has_hole(tvref(t->array), n);
+   for (i = 0; i < n; i++)
+     if (tvisnil(arrayslot(t, i))) return 1;
+   return 0;
+ }
+@@ -868,9 +966,11 @@ TValue *sj_tab_shape_setstr(lua_State *L, GCtab *t, const GCstr *key)
+   sj_check_invalidate_prop_env(g, t, key);
+   sj_tab_check_mt2_write(g, t);
+   sj_tab_ever_mt_on_str(g, t, key);
+   sj_tab_on_str_insert(t, (GCstr *)key);
+-  slot = sj_shape_find_slot(sh, key);
++  /* A clear bit proves this is an append. Collisions still do the
++  ** complete identity check, including holes left by nil assignment. */
++  slot = (sh->str_bloom & (1u << (key->sid & 31u))) ? sj_shape_find_slot(sh, key) : -1;
+   if (slot >= 0) {
+     t->nomm = 0;
+     return &tvref(t->array)[slot];
+   }
+@@ -890,9 +990,9 @@ TValue *sj_tab_shape_setstr(lua_State *L, GCtab *t, const GCstr *key)
+     }
+     cur_cls = sj_tab_shape_capcls(t);
+     cur_cap = sj_shape_caps[cur_cls];
+     if (next->nkeys > cur_cap) {
+-      uint32_t new_cls = sj_shape_cap_to_cls(next->nkeys);
++      uint32_t new_cls = camp_append_class(next);
+       uint32_t new_cap = sj_shape_caps[new_cls];
+       TValue *old_slots = tvref(t->array);
+       int was_colo = sj_tab_shape_is_colo(t);
+       TValue *new_slots = lj_mem_newvec_t(L, new_cap, TValue, SJ_PROF_ALLOC_TAB_DATA);
+@@ -1013,9 +1113,11 @@ static TValue *sj_tab_shape_setstr_nothrow(lua_State *L, GCtab *t, const GCstr *
+   sj_check_invalidate_prop_env(g, t, key);
+   sj_tab_check_mt2_write(g, t);
+   sj_tab_ever_mt_on_str(g, t, key);
+   sj_tab_on_str_insert(t, (GCstr *)key);
+-  slot = sj_shape_find_slot(sh, key);
++  /* A clear bit proves this is an append. Collisions still do the
++  ** complete identity check, including holes left by nil assignment. */
++  slot = (sh->str_bloom & (1u << (key->sid & 31u))) ? sj_shape_find_slot(sh, key) : -1;
+   if (slot >= 0) {
+     t->nomm = 0;
+     return &tvref(t->array)[slot];
+   }
+@@ -1035,9 +1137,9 @@ static TValue *sj_tab_shape_setstr_nothrow(lua_State *L, GCtab *t, const GCstr *
+     }
+     cur_cls = sj_tab_shape_capcls(t);
+     cur_cap = sj_shape_caps[cur_cls];
+     if (next->nkeys > cur_cap) {
+-      uint32_t new_cls = sj_shape_cap_to_cls(next->nkeys);
++      uint32_t new_cls = camp_append_class(next);
+       uint32_t new_cap = sj_shape_caps[new_cls];
+       GCSize newsz = (GCSize)new_cap * (GCSize)sizeof(TValue);
+       TValue *old_slots = tvref(t->array);
+       int was_colo = sj_tab_shape_is_colo(t);
+@@ -1385,8 +1487,16 @@ GCtab *lj_tab_new_fb_jit(lua_State *L, GCfunc *fn, const BCIns *pc)
+   uint64_t key, tag;
+   uint32_t slot, hbits, pcoffs = 0u;
+   uint32_t initial_hbits = pc ? bc_d(pc[-1]) >> 11 : 0;
+   GCtab *t;
++  if (initial_hbits && initial_hbits <= 4 && g->sj_no_shape == SJ_CAMP_RECORDS &&
++      fn && isluafunc(fn)) {
++    GCproto *pt = funcproto(fn);
++    uint32_t tag = (pt->sj_flags >> 8) & 255u;
++    if ((pt->sj_flags & SJ_PROTO_CAMP_CTOR) && tag >= 130u && tag <= 144u &&
++        (pt->sj_flags >> 16) == (uint32_t)(pc-proto_bc(pt)))
++      return sj_tab_new_shaped(L, sj_shape_cap_to_cls(tag-128u), initial_hbits);
++  }
+   if (!g->sj_tnew_presize || initial_hbits > SJ_SHAPE_MAX_HBITS)
+     return lj_tab_new_ctor(L, 0, initial_hbits);
+   if (LJ_LIKELY(fn != NULL && isluafunc(fn)))
+     pcoffs = (uint32_t)(pc - proto_bc(funcproto(fn)));
+@@ -1648,10 +1758,227 @@ GCtab *lj_tab_new_fb_jit(lua_State *L, GCfunc *fn, const BCIns *pc)
+   }
+   return t;
+ }
+ 
++LJ_FUNC uint32_t camp_record_layout(uint64_t *, const uintptr_t *, uint32_t, uint32_t);
++
++static GCstr *camp_const_key(GCproto *pt, BCIns k)
++{
++  BCOp op = bc_op(k);
++  uint32_t idx = op == BC_TSETS ? bc_c(k) : bc_d(k);
++  if (op >= BC_KEXT0 && op <= BC_KEXT31) {
++    idx += ((uint32_t)op - BC_KEXT0) << 16;
++    return idx < pt->sizekext && tvisstr(&pt->kext[idx]) ? strV(&pt->kext[idx]) : NULL;
++  }
++  if ((op == BC_KSTR || op == BC_TSETS) && idx < pt->sizekgc) {
++    GCobj *o = proto_kgc(pt, ~(ptrdiff_t)idx);
++    if (o->gch.gct == (uint8_t)~LJ_TSTR) return gco2str(o);
++  }
++  return NULL;
++}
++
++/* Peek only at literal stores. Never consume an instruction or prefill a
++** field: hooks, errors, GC and writes still see the same construction. */
++static uint32_t camp_record_keys(GCproto *pt, const BCIns *pc, uintptr_t *keys)
++{
++  const BCIns *end = proto_bc(pt) + pt->sizebc;
++  uint32_t n = 0, tab = bc_a(pc[-1]);
++  while (end - pc >= 2 && n < 16) {
++    BCIns val = pc[0], k = pc[1], st;
++    BCOp op = bc_op(val);
++    GCstr *s;
++    if (bc_a(val) <= tab) break;
++    if (op == BC_TNEW) {
++      /* An inner literal is a single parent value. Stay within an
++      ** unbranched literal sequence; never skip instructions at runtime. */
++      const BCIns *sub = pc + 1;
++      while (sub < end && sub-pc <= 96) {
++        BCIns ins = *sub;
++        BCOp nested = bc_op(ins);
++        if (nested == BC_TSETS || nested == BC_TSETV || nested == BC_TSETB) {
++          if (bc_b(ins) <= tab) break;
++        } else if (bc_a(ins) <= tab || !(nested == BC_TNEW || nested == BC_KSTR ||
++                   nested == BC_KNUM || nested == BC_KSHORT || nested == BC_KPRI ||
++                   (nested >= BC_KEXT0 && nested <= BC_KEXT31))) break;
++        sub++;
++      }
++      if (sub >= end || sub-pc > 96 || bc_op(*sub) != BC_TSETS ||
++          bc_b(*sub) != tab || bc_a(*sub) != bc_a(val)) break;
++      k = *sub;
++      pc = sub-1;
++    } else if (!(op == BC_KSTR || op == BC_KNUM || op == BC_KSHORT ||
++                 (op == BC_KPRI && bc_d(val)) ||
++                 (op >= BC_KEXT0 && op <= BC_KEXT31))) break;
++    if (bc_op(k) == BC_TSETS) {
++      st = k;
++      pc += 2;
++    } else if (end - pc >= 3 && bc_op(pc[2]) == BC_TSETV &&
++               bc_c(pc[2]) == bc_a(k) && bc_a(k) != bc_a(val) && bc_a(k) != tab) {
++      st = pc[2];
++      pc += 3;
++    } else break;
++    if (bc_b(st) != tab || bc_a(st) != bc_a(val)) break;
++    s = camp_const_key(pt, k);
++    if (!s || !s->len || s->len > 64 ||
++        (s->len >= 2 && strdata(s)[0] == '_' && strdata(s)[1] == '_')) return 0;
++    keys[n++] = (uintptr_t)s;
++  }
++  return n;
++}
++
++/* A common mod pattern is a small factory returning {owner=x, time=t}.
++** Recognize straight-line stores only, followed by a return or storage in
++** another table. No calls, branches, computed names or skipped stores. */
++static uint32_t camp_ctor_keys(GCproto *pt, const BCIns *pc, uintptr_t *keys,
++                               const TValue *base)
++{
++  const BCIns *end = proto_bc(pt)+pt->sizebc;
++  uint32_t tab = bc_a(pc[-1]), n = 0;
++  while (pc < end && n < 16) {
++    BCIns st = *pc;
++    BCOp op = bc_op(st);
++    GCstr *s;
++    if (op == BC_TSETS && bc_b(st) == tab && bc_a(st) < tab) {
++      if (base && tvisnil(&base[bc_a(st)])) return 0;
++    } else if (op == BC_KSTR || op == BC_KNUM || op == BC_KSHORT ||
++               (op == BC_KPRI && bc_d(st) != 0)) {
++      if (pc+1 >= end || bc_a(st) <= tab) return 0;
++      st = *++pc;
++      if (bc_op(st) != BC_TSETS || bc_b(st) != tab || bc_a(st) != bc_a(pc[-1])) return 0;
++    } else break;
++    if (keys) {
++      s = camp_const_key(pt, st);
++      if (!s || !s->len || s->len > 64 ||
++          (s->len >= 2 && strdata(s)[0] == '_' && strdata(s)[1] == '_')) return 0;
++      keys[n] = (uintptr_t)s;
++    }
++    n++;
++    pc++;
++  }
++  if (pc == end || bc_a(*pc) != tab ||
++      !(bc_op(*pc) == BC_RET1 || bc_op(*pc) == BC_TSETV ||
++        bc_op(*pc) == BC_TSETB || bc_op(*pc) == BC_TSETS)) return 0;
++  return n;
++}
++
++/* No extra allocations or proto size changes. The high half is a PC
++** offset, bits 8..15 count observations and then hold the capacity. */
++void camp_find_ctor(GCproto *pt)
++{
++  const BCIns *bc = proto_bc(pt);
++  uint32_t i;
++  for (i = 1; i+3 < pt->sizebc; i++) {
++    uintptr_t keys[16];
++    uint32_t hb, n;
++    if (bc_op(bc[i]) != BC_TNEW || (bc_d(bc[i]) & 0x7ffu)) continue;
++    hb = bc_d(bc[i]) >> 11;
++    if (hb < 1 || hb > 4) continue;
++    n = camp_ctor_keys(pt, bc+i+1u, keys, NULL);
++    if (camp_record_layout(NULL, keys, n, hb)) {
++      pt->sj_flags |= ((i+1u) << 16) | SJ_PROTO_CAMP_CTOR;
++      return;
++    }
++  }
++}
++
++static GCtab *camp_hot_record(lua_State *L, GCproto *pt, const BCIns *pc, uint32_t hb)
++{
++  global_State *g = G(L);
++  uint32_t tag = (pt->sj_flags >> 8) & 255u;
++  uintptr_t keys[16];
++  uint32_t n, i;
++  SJShape *sh;
++  if (hb < 1 || hb > 4 || (uint32_t)(pc-proto_bc(pt)) != pt->sj_flags >> 16) return NULL;
++  if (tag < 23u) { pt->sj_flags += 256u; return NULL; }
++  if (tag == 255u) return NULL;
++  n = camp_ctor_keys(pt, pc, tag == 23u ? keys : NULL, L->base);
++  if (!n) return NULL;  /* Nil parameter: use the ordinary constructor. */
++  if (tag == 23u) {
++    uint32_t cap = camp_record_layout(NULL, keys, n, hb);
++    pt->sj_flags |= 0xff00u;  /* Failed admissions are never retried. */
++    if (!cap || !sj_shape_get_root(g)) return NULL;
++    sh = G2GG(g)->sj_shapes[hb+1u];
++    for (i = 0; i < n; i++) {
++      sh = camp_build_transition(g, sh, (GCstr *)keys[i], 1);
++      if (!sh) return NULL;
++    }
++    tag = 128u + cap;
++    pt->sj_flags = (pt->sj_flags & ~0xff00u) | (tag << 8);
++  }
++  if (tag < 130u || tag > 144u || n > tag-128u) return NULL;
++  return sj_tab_new_shaped(L, sj_shape_cap_to_cls(tag-128u), hb);
++}
++
++/* One bounded sketch per data load, discarded before constructing any
++** records. The first occurrences benefit too. No per-proto side tables. */
++static LJ_NOINLINE void camp_prepare_records(global_State *g, GCproto *pt)
++{
++  uint64_t history[512] = {0};
++  const BCIns *ip = proto_bc(pt) + 1, *end = proto_bc(pt) + pt->sizebc;
++  GG_State *GG = G2GG(g);
++  pt->sj_flags |= SJ_PROTO_CAMP_READY;
++  for (; ip < end && GG->sj_shape_count < 768u + GG->camp_dynamic_nodes; ip++) {
++    uintptr_t keys[16];
++    uint32_t hb, n, cap, i;
++    SJShape *sh;
++    if (bc_op(*ip) != BC_TNEW || (bc_d(*ip) & 0x7ffu)) continue;
++    hb = bc_d(*ip) >> 11;
++    if (hb == SJ_TNEW_SINGLE) hb = 0; /* same growth order as {} + one key */
++    else if (hb < 1 || hb > SJ_SHAPE_MAX_HBITS) continue;
++    n = camp_record_keys(pt, ip+1, keys);
++    /* Make training independent of ASLR and allocation history. A stable
++    ** ID collision affects admission only, never actual key matching. */
++    {
++      uintptr_t ids[16];
++      for (i = 0; i < n; i++) {
++        GCstr *s = (GCstr *)keys[i];
++        ids[i] = ((uintptr_t)s->len << 32) | s->sid;
++      }
++      cap = camp_record_layout(history, ids, n, hb);
++    }
++    if (!cap) continue;
++    if (!sj_shape_get_root(g)) return;
++    sh = GG->sj_shapes[hb+1u];
++    for (i = 0; i < n; i++) {
++      sh = camp_build_transition(g, sh, (GCstr *)keys[i], 1);
++      if (!sh) return;
++    }
++    sh->record_cap = (uint8_t)cap;
++  }
++}
++
++static GCtab *camp_data_record(lua_State *L, GCproto *pt, const BCIns *pc, uint32_t hb)
++{
++  global_State *g = G(L);
++  GG_State *GG = G2GG(g);
++  uintptr_t keys[16];
++  uint32_t n, i;
++  SJShape *sh;
++  if (!(pt->sj_flags & SJ_PROTO_CAMP_DATA)) return NULL;
++  if (hb == SJ_TNEW_SINGLE) hb = 0;
++  else if (hb < 1 || hb > SJ_SHAPE_MAX_HBITS) return NULL;
++  if (!(pt->sj_flags & SJ_PROTO_CAMP_READY)) camp_prepare_records(g, pt);
++  if (GG->sj_shape_count < hb+1u) return NULL;
++  n = camp_record_keys(pt, pc, keys);
++  if (!n || (!hb && n != 1)) return NULL;
++  sh = GG->sj_shapes[hb+1u];
++  for (i = 0; i < n; i++) {
++    sh = sj_shape_find_transition(g, sh, (GCstr *)keys[i]);
++    if (!sh) return NULL;
++  }
++  if (!sh->record_cap) return NULL;
++  return sj_tab_new_shaped(L, sj_shape_cap_to_cls(sh->record_cap), hb);
++}
++
+ GCtab *lj_tab_new_fb(lua_State *L, const BCIns *pc)
+ {
++  if (bc_d(pc[-1]) && G(L)->sj_no_shape == SJ_CAMP_RECORDS) {
++    uint32_t hb = bc_d(pc[-1]) >> 11;
++    GCproto *pt = funcproto(curr_func(L));
++    GCtab *t = (pt->sj_flags & SJ_PROTO_CAMP_CTOR) ?
++      camp_hot_record(L, pt, pc, hb) : camp_data_record(L, pt, pc, hb);
++    return t ? t : lj_tab_new_ctor(L, 0, hb);
++  }
+   return lj_tab_new_fb_jit(L, curr_func(L), pc);
+ }
+ 
+ #if LJ_HASJIT
+@@ -2702,8 +3029,29 @@ cTValue * LJ_FASTCALL lj_tab_getinth(GCtab *t, int32_t key)
+ {
+   TValue k;
+   Node *n;
+   k.n = (lua_Number)key;
++#if defined(STARVEJIT) && LJ_GC64 && LJ_TARGET_X64
++  /* A nonzero signed 32-bit integer has exactly one double encoding.
++  ** Skip tag tests and FP comparisons for the GUID hash chain. The
++  ** zero case still has to accept both positive and negative zero. */
++  if (LJ_LIKELY(key != 0)) {
++    uint32_t mask = t->hmask, h = k.u32.lo + k.u32.hi;
++    if (mask >= 4095u) {
++      uint32_t bits = lj_fls(mask)+1u;
++      h = (h & mask) + (h >> bits);
++      h = (h & mask) + (h >> bits);
++      if (h >= mask) h -= mask;
++    } else {
++      h %= mask | 1u;
++    }
++    n = &noderef(t->node)[h];
++    do {
++      if (n->key.u64 == k.u64) return &n->val;
++    } while ((n = nextnode(n)));
++    return NULL;
++  }
++#endif
+   n = hashnum(t, &k);
+   do {
+     if (tvisnum(&n->key) && n->key.n == k.n)
+       return &n->val;
+@@ -2815,8 +3163,86 @@ static int tab_expand_single(GCtab *t, cTValue *ek)
+   return 0;
+ }
+ #endif
+ 
++#if defined(STARVEJIT) && LJ_GC64
++LJ_FUNC void camp_pack_growth(void *, const void *, uint32_t, uint32_t);
++
++/* Only replace initial allocation or a real full-hash resize. Never change
++** layout behind a running iterator during collection. Reject internal,
++** mixed, weak, partially deleted and embedded-storage tables. */
++static LJ_NOINLINE TValue *camp_rehash_record(lua_State *L, GCtab *t, GCstr *key)
++{
++  global_State *g = G(L);
++  GG_State *GG = G2GG(g);
++  uint32_t i, n = t->hmask ? t->hmask + 1u : 0u, cap, cls, root;
++  GCtab *mt = tabref(t->metatable);
++  Node *node = noderef(t->node);
++  GCstr *keys[17];
++  uintptr_t ids[17];
++  SJShape *sh;
++  TValue *slots;
++  GCSize bytes;
++  LJ_STATIC_ASSERT(sizeof(Node) == 24 && offsetof(Node, val) == 0 && sizeof(TValue) == 8);
++  if (g->sj_no_shape != SJ_CAMP_RECORDS || n > 16u || sj_tab_is_shaped(t) ||
++      t->asize || tvref(t->array) || t->colo || (t->sj_fb_slot & SJ_TAB_IS_TPL) ||
++      (t->sj_fb_voted & (SJ_TAB_EVER_MT | SJ_TAB_IS_MT2)) ||
++      t == tabref(mainthread(g)->env) ||
++      (tvistab(&g->registrytv) && t == tabV(&g->registrytv))) return NULL;
++  /* A real class instance, or a plain Lua table with a constructor site.
++  ** In particular never convert a parser constant map or a C scratch map. */
++  if (mt) {
++    if (!(mt->nomm & (SJ_TAB_SELFIDX_BIT | SJ_TAB_PROP_PROXY_BIT)) ||
++        lj_meta_fastg(g, mt, MM_mode) != NULL) return NULL;
++  } else if (!(t->sj_fb_slot & SJ_TAB_FB_SLOT_MASK) &&
++             t->sj_fb_gen != SJ_CAMP_LUA_EMPTY) return NULL;
++  if (!camp_field_key(key)) return NULL;
++  for (i = 0; i < n; i++) {
++    Node *p = &node[n-1u-i];
++    GCstr *s;
++    if (tvisnil(&p->val) || !tvisstr(&p->key)) return NULL;
++    s = strV(&p->key);
++    if (s == key || !camp_field_key(s)) return NULL;
++    keys[i] = s;
++    ids[i] = ((uintptr_t)s->len << 32) | s->sid;
++  }
++  keys[n] = key;
++  ids[n] = ((uintptr_t)key->len << 32) | key->sid;
++  cap = camp_growth_plan(GG->camp_growth, ids, n+1u);
++  if (cap <= n || cap > 24u) return NULL;
++  if (LJ_UNLIKELY(GG->sj_shape_count <= SJ_SHAPE_MAX_HBITS + 1u) &&
++      !sj_shape_get_root(g)) return NULL;
++  root = n ? lj_fls(n) + 2u : 1u;
++  sh = GG->sj_shapes[root]; /* post-resize hbits + 1 */
++  for (i = 0; i <= n; i++) {
++    sh = camp_build_transition(g, sh, keys[i], 2);
++    if (!sh) return NULL;
++  }
++  cls = sj_shape_cap_to_cls(cap);
++  if (sj_shape_caps[cls] != cap) return NULL;
++  bytes = (GCSize)(cap * sizeof(TValue));
++#ifdef SJ_USE_SLAB
++  slots = (TValue *)sj_slab_alloc_nothrow(g, bytes);
++#else
++  slots = (TValue *)g->allocf(g->allocd, NULL, 0, bytes);
++#endif
++  if (!slots) return NULL;
++  g->gc.total += bytes;
++  sj_prof_on_alloc(L, (size_t)bytes, SJ_PROF_ALLOC_TAB_DATA);
++  camp_pack_growth(slots, node, n, cap);
++  if (!(sh->flags & SJ_SHAPE_F_CAMP_GROW)) sh->flags |= SJ_SHAPE_F_CAMP_GROW;
++  setmref(t->array, slots);
++  setmref(t->node, &sh->nilnode);
++  t->hmask = 0;
++  t->sj_freetop_ofs = sj_shape_make_tag(sh->id, cls, 0);
++  t->sj_str_bloom = sh->str_bloom;
++  t->nomm = 0;
++  lj_gc_objbarriert(L, t, key);
++  if (n) lj_mem_freevec(g, node, n, Node);
++  return &slots[n];
++}
++#endif
++
+ /* Insert new key. Use Brent's variation to optimize the chain length. */
+ TValue *lj_tab_newkey(lua_State *L, GCtab *t, cTValue *key)
+ {
+   Node *n;
+@@ -2857,8 +3283,12 @@ TValue *lj_tab_newkey(lua_State *L, GCtab *t, cTValue *key)
+       }
+       goto collide_path;
+     } else {
+ #if LJ_GC64
++      if (G(L)->sj_no_shape == SJ_CAMP_RECORDS && !t->asize && !t->colo) {
++        TValue *slot = camp_rehash_record(L, t, s);
++        if (slot) return slot;
++      }
+       if (sj_tab_try_promote_empty_to_shape(L, t, s))
+         return &tvref(t->array)[0];
+ #endif
+       rehashtab(L, t, key);
+@@ -2882,8 +3312,14 @@ TValue *lj_tab_newkey(lua_State *L, GCtab *t, cTValue *key)
+     lj_assertL(freenode >= nodebase && freenode <= nodebase+t->hmask+1,
+ 	       "bad freenode");
+     do {
+       if (freenode == nodebase) {  /* No free node found? */
++#if defined(STARVEJIT) && LJ_GC64
++        if (t->hmask <= 15u && tvisstr(key)) {
++          TValue *slot = camp_rehash_record(L, t, strV(key));
++          if (slot) return slot;
++        }
++#endif
+ 	rehashtab(L, t, key);  /* Rehash table. */
+ 	return lj_tab_set(L, t, key);  /* Retry key insertion. */
+       }
+     } while (!tvisnil(&(--freenode)->key));
+@@ -3089,9 +3525,14 @@ need_rehash:
+     uint32_t asize, i, hbits, hsize;
+     GCSize nsz;
+     Node *newnode, *oldnode;
+     uint32_t oldhmask;
+-    uint32_t count = tab_rehash_count(t, &ktv, &asize);
++    uint32_t count;
++    if (hmask <= 15u && !t->asize && !t->colo) {
++      TValue *slot = camp_rehash_record(L, t, key);
++      if (slot) return slot;
++    }
++    count = tab_rehash_count(t, &ktv, &asize);
+     hbits = hsize2hbits(count);
+     if (asize != t->asize || hbits == 0 || hbits > SJ_SLAB_MAX_HBITS)
+       return NULL;
+     /* A traced insertion must use the same reserved storage as the
+@@ -3462,9 +3903,10 @@ uint32_t LJ_FASTCALL lj_tab_keyindex(GCtab *t, cTValue *key)
+   if (sj_tab_is_shaped(t)) {
+     if (tvisnil(key)) return 0;
+     if (tvisstr(key)) {
+       int32_t slot = sj_shape_find_slot(sj_tab_shape(t), strV(key));
+-      return (slot >= 0) ? (uint32_t)sj_tab_shape(t)->rank[slot] + 1u : ~0u;
++      const SJShape *sh = sj_tab_shape(t);
++      return (slot >= 0) ? (uint32_t)sh->order[sh->order_len + slot] + 1u : ~0u;
+     }
+     if (key->u32.hi == LJ_KEYINDEX)
+       return key->u32.lo;
+     return ~0u;
+@@ -3856,9 +4298,9 @@ LUA_API int starvejit_tab_setstr_udata_nothrow(lua_State *L, void *tab_ptr,
+     if (next) {
+       uint32_t cur_cls = sj_tab_shape_capcls(t);
+       uint32_t cur_cap = sj_shape_caps[cur_cls];
+       if (next->nkeys > cur_cap) {
+-        uint32_t new_cls = sj_shape_cap_to_cls(next->nkeys);
++        uint32_t new_cls = camp_append_class(next);
+         uint32_t new_cap = sj_shape_caps[new_cls];
+         GCSize ssz = (GCSize)new_cap * (GCSize)sizeof(TValue);
+         TValue *new_slots;
+ #if defined(SJ_USE_SLAB) && LJ_TARGET_X64 && LJ_HASJIT
+diff --git a/vm/src/lj_tab.h b/vm/src/lj_tab.h
+index 4162a8e99cfcfcf1ce35a8a2029dc2cbefd899e1..2a988fed3c7e0be897a9a6396d95063c3890bb23 100644
+--- a/vm/src/lj_tab.h
++++ b/vm/src/lj_tab.h
+@@ -60,8 +60,9 @@ static LJ_AINLINE Node *hashnum(const GCtab *t, cTValue *o)
+ 
+ #define hsize2hbits(s)	((s) ? ((s)==1 ? 1 : 1+lj_fls((uint32_t)((s)-1))) : 0)
+ 
+ #ifdef STARVEJIT
++LJ_FUNC void camp_find_ctor(GCproto *pt);
+ LJ_FUNCA GCtab *lj_tab_new_ctor(lua_State *L, uint32_t asize, uint32_t hbits);
+ LJ_FUNC GCtab *lj_tab_new_reserved(lua_State *L, uint32_t hbits);
+ #endif
+ LJ_FUNCA GCtab *lj_tab_new(lua_State *L, uint32_t asize, uint32_t hbits);
+diff --git a/vm/src/mjit/01_arena_unwind.inc b/vm/src/mjit/01_arena_unwind.inc
+index 6dec44479ba15f78367bea630f862982eaf0e593..f9266a1f2f332ffedc2cf930a63837518e9e97d2 100644
+--- a/vm/src/mjit/01_arena_unwind.inc
++++ b/vm/src/mjit/01_arena_unwind.inc
+@@ -78,8 +78,9 @@ static const uint8_t mjit_eh_template[MJIT_EH_HEADER_SIZE] = {
+ /* Shared out-of-line stub indices (emitted once per 2 MB arena, reached via 5B call rel32!). */
+ enum {
+   STUB_TGETS = 0,
+   STUB_TGETS_IC,
++  STUB_CAMP_METHOD,
+   STUB_GGET,
+   STUB_GGET_IC,
+   STUB_TSETS,
+   STUB_TSETS_IC,
+@@ -113,8 +114,9 @@ enum {
+   STUB_LOOP_T2,
+   STUB_T2_PROMOTE,
+   STUB_TAIL_PRED,
+   STUB_TAILCALL_REC,
++  STUB_TGETS_MISS,
+   STUB_WIN64_CCALL,
+   STUB__MAX
+ };
+ 
+@@ -149,17 +151,38 @@ typedef struct SJMjitArena {
+ typedef struct SJMjitMeta {
+   struct SJMjitMeta *next;
+   struct SJMjitMeta *prev;
+   GCproto *pt;
+-  void *entry;
+-  uint32_t code_size;
+-  SJMjitGGetIC *gget_ics;
+-  uint32_t ngget_ics;
+-  SJMjitCallIC *call_ics;
+-  uint32_t ncall_ics;
+-  SJMjitIC *tab_ics;
+-  uint32_t ntab_ics;
++  uint16_t ncall, ntab, ngget, reserved;
++  /* Stable trailing storage: call sites, table ICs, global ICs.
++  ** No machine-code pointers to temporary compiler memory. */
+ } SJMjitMeta;
++LJ_STATIC_ASSERT(sizeof(SJMjitMeta) == 32 && sizeof(SJMjitIC) % 8 == 0);
++
++static SJMjitCallSite *camp_meta_sites(SJMjitMeta *m)
++{
++  return (SJMjitCallSite *)(m + 1);
++}
++
++static void camp_meta_destroy(SJMjitMeta *m)
++{
++  SJMjitCallSite *sites = camp_meta_sites(m);
++  uint32_t i;
++  for (i = 0; i < m->ncall; i++) free(sites[i].cache);
++  free(m);
++}
++
++static SJMjitCallIC *camp_native_site(SJMjitCallSite *site)
++{
++  if (!site) return NULL;
++  if (LJ_UNLIKELY(!site->cache)) {
++    SJMjitCallIC *body = (SJMjitCallIC *)calloc(1, sizeof(*body));
++    if (!body) return NULL; /* Keep the original uncached path on OOM. */
++    body->site.cache = body;
++    site->cache = body;
++  }
++  return site->cache;
++}
+ 
+ typedef struct SJMjitState {
+   SJMjitArena *arenas;
+   SJMjitMeta *metas;
+@@ -170,8 +193,11 @@ typedef struct SJMjitState {
+   uint8_t *thp_pool[6];
+   uint32_t thp_avail;
+   int boot_thp_done;
+ #endif
++  /* Bounded per-state scratch, detached while a compiler is active. */
++  void *camp_buf[8];
++  size_t camp_cap[8];
+   SJMjitDirectCache dcache[MJIT_DCACHE_SIZE];
+ } SJMjitState;
+ 
+ #if LJ_TARGET_WINDOWS
+@@ -480,12 +506,9 @@ void lj_mjit_freestate(global_State *g)
+   }
+   while (ms->metas) {
+     SJMjitMeta *m = ms->metas;
+     ms->metas = m->next;
+-    free(m->gget_ics);
+-    free(m->call_ics);
+-    free(m->tab_ics);
+-    free(m);
++    camp_meta_destroy(m);
+   }
+   while (ms->arenas) {
+     SJMjitArena *a = ms->arenas;
+     ms->arenas = a->next;
+@@ -504,8 +527,12 @@ void lj_mjit_freestate(global_State *g)
+   while (ms->thp_avail > 0) {
+     munmap(ms->thp_pool[--ms->thp_avail], MJIT_ARENA_SIZE);
+   }
+ #endif
++  {
++    unsigned k;
++    for (k = 0; k < 8; k++) free(ms->camp_buf[k]);
++  }
+   free(ms);
+   g->sj_mjit_state = NULL;
+ }
+ 
+@@ -518,12 +545,9 @@ void lj_mjit_freeproto(global_State *g, GCproto *pt)
+       if (m->prev) m->prev->next = m->next;
+       else if (ms->metas == m) ms->metas = m->next;
+       if (m->next) m->next->prev = m->prev;
+     }
+-    free(m->gget_ics);
+-    free(m->call_ics);
+-    free(m->tab_ics);
+-    free(m);
++    camp_meta_destroy(m);
+     pt->sj_mjit_meta = NULL;
+   }
+   pt->sj_mjit_entry = NULL;
+   pt->sj_mjit_calls = 0;
+diff --git a/vm/src/mjit/02_runtime_helpers.inc b/vm/src/mjit/02_runtime_helpers.inc
+index fcb94b1f0f106de58fd42a24c71ca2a30918506d..e6a559175c3f3443fa21570fd537b8505f98ab39 100644
+--- a/vm/src/mjit/02_runtime_helpers.inc
++++ b/vm/src/mjit/02_runtime_helpers.inc
+@@ -146,9 +146,11 @@ static void mjit_h_tnew(lua_State *L, TValue *base, uint32_t ra,
+ {
+   GCtab *t;
+   mjit_sync(L, base, pc_next);
+   lj_gc_check_fixtop(L);
+-  if (d == 0 || (!G(L)->sj_no_shape && G(L)->sj_tnew_presize &&
++  if (d == 0 || ((curr_proto(L)->sj_flags & SJ_PROTO_CAMP_CTOR) &&
++                 (curr_proto(L)->sj_flags >> 16) == (uint32_t)(pc_next-proto_bc(curr_proto(L)))) ||
++      (!G(L)->sj_no_shape && G(L)->sj_tnew_presize &&
+                  (d & 0x7ffu) == 0u && (d >> 11) >= 1u && (d >> 11) <= 4u)) {
+     t = lj_tab_new_fb(L, pc_next);
+   } else {
+     uint32_t a = d & 0x7ffu;
+@@ -1298,9 +1300,9 @@ static int mjit_try_ff_fast(lua_State *L, TValue *base, GCfunc *fn, TValue *args
+ **   6. Generic lj_vm_call for Tier-2 BC_JFUNCF / vararg Lua / pcall / __call.
+ ** Returns NULL if OK, or target BCIns* PC for OSR exit. */
+ static const BCIns *mjit_h_call(lua_State *L, TValue *base, uint32_t ra_nres1,
+                                 uint32_t nargs1, const BCIns *pc_next,
+-                                SJMjitCallIC *ic)
++                                SJMjitCallSite *site)
+ {
+   uint32_t ra = ra_nres1 & 0xffu;
+   uint32_t nres1 = (ra_nres1 >> 8) & 0xffu;
+   uint32_t nargs = nargs1 > 0 ? nargs1 - 1u : 0u;
+@@ -1343,9 +1345,9 @@ static const BCIns *mjit_h_call(lua_State *L, TValue *base, uint32_t ra_nres1,
+           (fpc == &g->bc_cfunc_ext && bc_op(g->bc_cfunc_ext) == BC_FUNCC)) {
+         int nres;
+         ptrdiff_t base_ofs = (char *)base - (char *)tvref(L->stack);
+         if (fpc == &g->bc_cfunc_ext && LJ_UNLIKELY(g->sj_direct_count > 0)) {
+-          if (mjit_try_direct_call(L, base, fn, new_base, nargs, base + ra, nres1, pc_next, ic))
++          if (mjit_try_direct_call(L, base, fn, new_base, nargs, base + ra, nres1, pc_next, camp_native_site(site)))
+             return g->sj_mjit_active ? NULL : pc_next;
+           base = (TValue *)((char *)tvref(L->stack) + base_ofs);
+           new_base = base + ra + 2;
+           fn = funcV(base + ra);
+diff --git a/vm/src/mjit/03_x64_emitter.inc b/vm/src/mjit/03_x64_emitter.inc
+index d054ee5a34c6c2b5bba922cd0a32bf157b18c64c..8855a7b49afcf5d2ef4600aca37df54e3fbc90f5 100644
+--- a/vm/src/mjit/03_x64_emitter.inc
++++ b/vm/src/mjit/03_x64_emitter.inc
+@@ -91,10 +91,8 @@ LJ_STATIC_ASSERT(GG_DISP2HOT >= -128 && GG_DISP2HOT + (int32_t)HOTCOUNT_PCMASK <
+ #define OFS_FB_GEN	((int32_t)offsetof(SJTNewFB, gen))
+ #define OFS_FB_TPL_ST	((int32_t)offsetof(SJTNewFB, tpl_state))
+ LJ_STATIC_ASSERT(sizeof(SJTNewFB) == 32);
+ 
+-#define OFS_GGETIC_ENV	((int32_t)offsetof(SJMjitGGetIC, env))
+-#define OFS_GGETIC_NODE	((int32_t)offsetof(SJMjitGGetIC, node_base))
+ #define OFS_GGETIC_HMASK ((int32_t)offsetof(SJMjitGGetIC, hmask))
+ #define OFS_GGETIC_OFS	((int32_t)offsetof(SJMjitGGetIC, node_ofs))
+ 
+ #define OFS_TIC_HMASK	((int32_t)offsetof(SJMjitIC, hmask))
+@@ -261,8 +259,9 @@ typedef struct MjitCtx {
+   uint8_t *buf;
+   size_t len;
+   size_t cap;
+   int oom;
++  size_t camp_workspace;
+   int32_t *bc_off;
+   uint8_t *is_target;
+   MjitFixup *fixups;
+   uint32_t nfixups;
+@@ -289,13 +288,11 @@ typedef struct MjitCtx {
+   uint32_t win64_ccall_off;
+ #endif
+   int rax_slot;		/* Basic-block slot carry: slot currently live in X_RAX (-1 = none). */
+   SJMjitGGetIC *gget_ics;
+-  uint32_t gget_ic_next;
+-  SJMjitCallIC *call_ics;
++  SJMjitCallSite *call_ics;
+   uint32_t call_ic_next;
+   SJMjitIC *tab_ics;
+-  uint32_t tab_ic_next;
+ } MjitCtx;
+ 
+ static void m_grow(MjitCtx *c, size_t need)
+ {
+diff --git a/vm/src/mjit/04_stubs_table_arith.inc b/vm/src/mjit/04_stubs_table_arith.inc
+index 7fdd7f7296628d8fcabdc4b21b78d9b2deea2870..b14499d7d806c97176b6cfcb9193a9c03553f2da 100644
+--- a/vm/src/mjit/04_stubs_table_arith.inc
++++ b/vm/src/mjit/04_stubs_table_arith.inc
+@@ -35,29 +35,30 @@
+   /*   STUB_GGET:    rdx=GCstr*, edi=ra | ((pc+1)<<16)                    */
+   /*   STUB_TGETS:   rcx=TValue, rdx=GCstr*, edi=ra|(rb<<8)|((pc+1)<<16)  */
+   /* -------------------------------------------------------------------- */
+   {
+-    uint32_t j_ic_m1, j_ic_m2, j_ic_m3, j_ic_m4, j_ic_m5;
++    uint32_t j_ic_m1, j_ic_m3, j_ic_m4, j_ic_m5;
+     uint32_t j_ic_bloom0, j_ic_found, j_ic_miss, j_ic_nil, j_ic_to_absent, j_ic_sh;
+     uint32_t j_tic_to_notab, j_tic_to_absent, j_tgets_sh, j_pp_sh;
+     uint32_t j_to_body, j_notab, j_bloom0, j_found_t, j_miss_t, j_t_nil;
+     uint32_t j_nomt, j_nomm, j_selfidx, j_noprop;
+     uint32_t j_pp_s1, j_pp_s2, j_pp_s3;
+     uint32_t j_pp_gotpt, j_pp_nopt, j_pp_pt_notab, j_pp_pt_mt, j_pp_pt_bl, j_pp_mt_bl;
+     uint32_t j_mt_bloom0, j_found_mt, j_mt_miss, j_mt_nil, j_mt_parent;
+ 
+-    /* STUB_GGET_IC: 100% UAF-proof per-site monomorphic global IC (0 push/pop on hit!). */
++    /* Read the live table even after setfenv, resize or replacement. */
+     e_align16(c);
+     a->stubs[STUB_GGET_IC] = (uint32_t)(a->used + c->len);
+     e_mov_rm(c, X_RCX, R_BASE, -16);
+     e_cleartp(c, X_RCX);
+     e_mov_rm(c, X_RCX, X_RCX, OFS_FN_ENV);	/* rcx = live env (GCtab *) */
+-    e_cmp_rm(c, X_RCX, X_R8, OFS_GGETIC_ENV);
+-    j_ic_m1 = e_jcc_rel32(c, MJIT_CC_NE);
+-    e_mov_rm(c, X_R10, X_RCX, OFS_TAB_NODE);	/* r10 = live env->node */
+-    e_cmp_rm(c, X_R10, X_R8, OFS_GGETIC_NODE);
+-    j_ic_m2 = e_jcc_rel32(c, MJIT_CC_NE);
++    /* No raw pointers in the cache. A zero-sized hash (including
++    ** a shaped table) must take the original path. A matching nonzero
++    ** mask bounds the byte offset into this live node array. */
+     e_mov32_rm(c, X_RAX, X_RCX, OFS_TAB_HMASK);
++    e_test32_rr(c, X_RAX, X_RAX);
++    j_ic_m1 = e_jcc_rel32(c, MJIT_CC_E);
++    e_mov_rm(c, X_R10, X_RCX, OFS_TAB_NODE);
+     e_cmp32_rm(c, X_RAX, X_R8, OFS_GGETIC_HMASK);
+     j_ic_m3 = e_jcc_rel32(c, MJIT_CC_NE);
+     e_mov32_rm(c, X_RAX, X_R8, OFS_GGETIC_OFS);
+     e_add_rr(c, X_R10, X_RAX);
+@@ -74,9 +75,8 @@
+     e_ret(c);
+ 
+     /* IC miss: probe live env (rcx) and populate *ic (r8) on non-nil hit! */
+     e_patch_here(c, j_ic_m1);
+-    e_patch_here(c, j_ic_m2);
+     e_patch_here(c, j_ic_m3);
+     e_patch_here(c, j_ic_m4);
+     e_patch_here(c, j_ic_m5);
+     e_push(c, R_KBASE);
+@@ -108,11 +108,9 @@
+     e_patch_here(c, j_ic_found);
+     e_mov_rm(c, R_KBASE, X_R10, OFS_NODE_VAL);	/* rbp = val (free scratch!) */
+     e_cmp_ri(c, R_KBASE, -1);
+     j_ic_nil = e_jcc_rel32(c, MJIT_CC_E);
+-    /* Populate IC: env, node_base, hmask, node_ofs! */
+-    e_mov_mr(c, X_R8, OFS_GGETIC_ENV, X_RCX);
+-    e_mov_mr(c, X_R8, OFS_GGETIC_NODE, X_R11);
++    /* Populate only the checked offset and size. */
+     e_sub_rr(c, X_R10, X_R11);
+     e_mov32_mr(c, X_R8, OFS_GGETIC_OFS, X_R10);
+     e_mov32_rm(c, X_R11, X_RCX, OFS_TAB_HMASK);
+     e_mov32_mr(c, X_R8, OFS_GGETIC_HMASK, X_R11);
+@@ -136,9 +134,8 @@
+     e_mov_ri32(c, X_RSI, 1u << 16);		/* is_gget = 1 */
+     j_to_body = e_jmp_rel32(c);
+ 
+     e_align16(c);
+-    a->stubs[STUB_TGETS_IC] = (uint32_t)(a->used + c->len);
+     /* Zero-push per-site monomorphic own-field + 1/2-hop OOP method IC!
+     ** r8=SJMjitIC*, rcx=TValue t, rdx=GCstr*, edi=ra|(rb<<8)|((pc+1)<<16) */
+     {
+       uint32_t j_nt, j_m1, j_m2, j_m3, j_m4, j_probe_own, j_ret_nil;
+@@ -147,11 +144,35 @@
+       uint32_t j_o1_no, j_o1_noself, j_o1_bl0, j_o1_found, j_o1_miss, j_o1_nil;
+       uint32_t j_o2_no, j_o2_nomm, j_o2_noself, j_o2_bl0, j_o2_found, j_o2_miss, j_o2_nil;
+       int nmo = 0, k;
+ 
++      /* A failed inline lookup has already checked the hash or dense IC.
++      ** Keep the original non-table fallback and dynamic lookup.
++      ** The live hash probe below is still required after a hint miss. */
++      uint32_t j_nt_inline, j_hash_inline, j_nt_method, j_method_absent, j_method_own;
++      a->stubs[STUB_TGETS_MISS] = (uint32_t)(a->used + c->len);
++      j_nt_inline = e_check_tp_clear(c, X_RCX, X_R11, LJ_TTAB);
++      e_mov_ri64(c, X_R9, (uint64_t)LJ_TSTR << 47);
++      e_or_rr(c, X_R9, X_RDX);
++      j_hash_inline = e_jmp_rel32(c);
++
++      /* The compiler supplied the constant sid in eax. For inherited
++      ** calls an absent own bit lets us bypass the instance IC entirely.
++      ** A positive bit (including collisions) must still test overrides. */
++      a->stubs[STUB_CAMP_METHOD] = (uint32_t)(a->used + c->len);
++      j_nt_method = e_check_tp_clear(c, X_RCX, X_R11, LJ_TTAB);
++      e_mov_ri64(c, X_R9, (uint64_t)LJ_TSTR << 47);
++      e_or_rr(c, X_R9, X_RDX);
++      e_mov32_rm(c, X_R10, X_RCX, OFS_TAB_BLOOM);
++      e_bt32_rr(c, X_R10, X_RAX);
++      j_method_absent = e_jcc_rel32(c, MJIT_CC_AE);
++      j_method_own = e_jmp_rel32(c);
++
++      a->stubs[STUB_TGETS_IC] = (uint32_t)(a->used + c->len);
+       j_nt = e_check_tp_clear(c, X_RCX, X_R11, LJ_TTAB);
+       e_mov_ri64(c, X_R9, (uint64_t)LJ_TSTR << 47);
+       e_or_rr(c, X_R9, X_RDX);
++      e_patch_here(c, j_method_own);
+       /* Fast Path 1: Own-field IC hit (0 push/pop, 0 sid, 0 bloom, 0 hash!).
+       ** Supports BOTH hash tables (ic->hmask > 0) AND shaped tables (ic->hmask < 0)! */
+       e_mov32_rm(c, X_R10, X_R8, OFS_TIC_HMASK);
+       e_test32_rr(c, X_R10, X_R10);
+@@ -194,8 +215,9 @@
+         }
+       }
+ 
+       /* Own-field IC miss: check t->sj_str_bloom first! */
++      e_patch_here(c, j_hash_inline);
+       e_patch_here(c, j_m1);
+       e_patch_here(c, j_m2);
+       e_patch_here(c, j_m3);
+       e_patch_here(c, j_m4);
+@@ -203,8 +225,9 @@
+       e_mov32_rm(c, X_R10, X_RCX, OFS_TAB_BLOOM);
+       e_bt32_rr(c, X_R10, X_RAX);
+       j_probe_own = e_jcc_rel32(c, MJIT_CC_B);		/* jc => might exist in t */
+ 
++      e_patch_here(c, j_method_absent);
+       /* Bloom miss on t: guaranteed absent from t! Check mt == NULL, OOP IC, or absent OOP fast nil! */
+       e_mov_rm(c, X_R10, X_RCX, OFS_TAB_MT);
+       e_test_rr(c, X_R10, X_R10);
+       j_ret_nil = e_jcc_rel32(c, MJIT_CC_E);
+@@ -516,8 +539,10 @@
+       e_patch_here(c, j_o2_miss);
+       e_mov_ri32(c, X_RSI, 0);				/* restore is_gget = 0 */
+       j_tic_to_absent = e_jmp_rel32(c);
+ 
++      e_patch_here(c, j_nt_inline);
++      e_patch_here(c, j_nt_method);
+       e_patch_here(c, j_nt);
+       e_push(c, R_KBASE);
+       e_mov_ri32(c, X_RSI, 0);
+       j_tic_to_notab = e_jmp_rel32(c);
+diff --git a/vm/src/mjit/05_stubs_call_dispatch.inc b/vm/src/mjit/05_stubs_call_dispatch.inc
+index 964f440af8f89ff067fb537b18f2c425710220f3..c08fe4cf7144384342ff8def21790d39b368bfa6 100644
+--- a/vm/src/mjit/05_stubs_call_dispatch.inc
++++ b/vm/src/mjit/05_stubs_call_dispatch.inc
+@@ -1,9 +1,9 @@
+   /* -------------------------------------------------------------------- */
+   /* STUB_CALLM / STUB_CALL / STUB_CALL_IC / STUB_ITERC                   */
+   /*   STUB_CALLM:   edi = ra | (nres1<<8) | ((pc+1)<<16), esi = extra    */
+   /*   STUB_CALL:    edi = ra | (nres1<<8) | ((pc+1)<<16), esi = nargs1   */
+-  /*   STUB_CALL_IC: same + r8 = SJMjitCallIC *ic                         */
++  /*   STUB_CALL_IC: same + r8 = SJMjitCallSite *site                         */
+   /*   Pure-x64 fast paths: 8 FF_* builtins, Direct-Bridge IC,            */
+   /*   LJ_TTAB.__call metamethod, and fixed-arg + PROTO_VARARG Lua calls! */
+   /* -------------------------------------------------------------------- */
+   {
+@@ -26,14 +26,20 @@
+     e_alu64_ri(c, 4, X_R10, (int32_t)CFRAME_RAWMASK);
+     e_mov32_rm(c, X_RAX, X_R10, CFRAME_OFS_MULTRES);
+     e_add32_rr(c, X_RSI, X_RAX);			/* esi = extra + cframe_multres_n(cf) */
+ 
++    /* CALLM did not pass through the fixed-site compiler. Decode its
++    ** receiver here. BC_CALL already carries this exact pair in r9/r11. */
++    e_mov_rm_sib(c, X_R9, R_BASE, X_RDX, 3, 0);
++    e_mov_rr(c, X_R11, X_R9);
++    e_cleartp(c, X_R9);
++    e_sar_ri(c, X_R11, 47);
+     e_align16(c);
+     a->stubs[STUB_CALL] = (uint32_t)(a->used + c->len);
+     e_xor32_rr(c, X_R8, X_R8);
+     a->stubs[STUB_CALL_IC] = (uint32_t)(a->used + c->len);
+     e_push(c, R_KBASE);
+-    e_mov_rr(c, R_KBASE, X_R8);			/* R_KBASE = SJMjitCallIC *ic (or NULL) */
++    e_mov_rr(c, R_KBASE, X_R8);			/* R_KBASE = SJMjitCallSite *site (or NULL) */
+ 
+     /* Lua 5.1 call-frame budget check (read-only zero-write fast path when stacksize < 32768). */
+     {
+       uint32_t j_no_guard;
+@@ -46,10 +52,10 @@
+ 
+     /* r8d = ra, r9 = [BASE + ra*8] (callee TValue) */
+     e_mov32_rr(c, X_R8, X_RDI);
+     e_and32_ri(c, X_R8, 0xffu);
+-    e_mov_rm_sib(c, X_R9, R_BASE, X_R8, 3, 0);
+-    j_not_fn = e_check_tp_clear(c, X_R9, X_R11, LJ_TFUNC);
++    e_cmp32_ri(c, X_R11, (int32_t)LJ_TFUNC);
++    j_not_fn = e_jcc_rel32(c, MJIT_CC_NE);
+     e_movzx8_rm(c, X_RAX, X_R9, OFS_FN_FFID);
+     e_cmp32_ri(c, X_RAX, (int32_t)FF_LUA);
+     j_ff_lua = e_jcc_rel32(c, MJIT_CC_E);
+     e_cmp32_ri(c, X_RAX, (int32_t)FF_C);
+@@ -760,9 +766,16 @@
+       e_cmp32_mi(c, R_DISP, OFS_DISP_DIRECT_CNT, 0);
+       j_try_gen_c2 = e_jcc_rel32(c, MJIT_CC_E);
+       e_test_rr(c, R_KBASE, R_KBASE);
+       j_try_gen_c3 = e_jcc_rel32(c, MJIT_CC_E);
+-      /* Uninitialized IC (0) -> mjit_h_call once to probe Direct-Bridge; 0xff -> negative-cached generic FF_C! */
++      /* Pure Lua and builtin calls never allocate a native descriptor.
++      ** A first external call passes the site to the ordinary helper.
++      ** A filled body starts with a self-site for all later slow exits. */
++      e_mov_rm(c, X_RAX, R_KBASE, 0);
++      e_test_rr(c, X_RAX, X_RAX);
++      j_slow[nslow++] = e_jcc_rel32(c, MJIT_CC_E);
++      e_mov_rr(c, R_KBASE, X_RAX);
++      /* Uninitialized and negative ICs still take upstream guard paths. */
+       e_cmp8_mi(c, R_KBASE, OFS_CIC_ARGSIG, 0);
+       j_slow[nslow++] = e_jcc_rel32(c, MJIT_CC_E);
+       e_cmp8_mi(c, R_KBASE, OFS_CIC_ARGSIG, 0xffu);
+       j_try_gen_c4 = e_jcc_rel32(c, MJIT_CC_E);
+diff --git a/vm/src/mjit/07_bc_compiler.inc b/vm/src/mjit/07_bc_compiler.inc
+index a4156eede570f2da96461f06cd18c7f6c9778038..f30b536a0111b1c530a3482c5602440c9bbc270f 100644
+--- a/vm/src/mjit/07_bc_compiler.inc
++++ b/vm/src/mjit/07_bc_compiler.inc
+@@ -209,8 +209,11 @@ static void e_emit_return(MjitCtx *c, int is_vararg)
+   e_pop(c, R_KBASE);
+   e_ret(c);
+ }
+ 
++LJ_FUNC uint32_t camp_emit_callee(uint8_t *, uint32_t, uint32_t);
++LJ_FUNC uint32_t camp_emit_void_call(uint8_t *, uint32_t, uint32_t, uint32_t);
++
+ /* Compact BC_CALL: direct native Tier-1 call fast path + 15B stub_call fallback! */
+ static void e_emit_call(MjitCtx *c, uint32_t pc_idx, uint32_t ra,
+                         uint32_t nres1, uint32_t nargs1)
+ {
+@@ -221,16 +224,21 @@ static void e_emit_call(MjitCtx *c, uint32_t pc_idx, uint32_t ra,
+   e_mov_ri64(c, X_RDX, (uint64_t)(uintptr_t)(c->bc + pc_idx + 1u));
+   e_mov_mr(c, R_BASE, (int32_t)((ra + 1u) * 8u), X_RDX);
+ 
+   /* Check callee is fixed-arg Tier-1 Lua function, active, and NOT promoted to BC_JFUNCF! */
+-  if (c->rax_slot != (int)ra)
+-    e_mov_rm(c, X_RAX, R_BASE, (int32_t)(ra * 8u));
+-  j_s1 = e_check_tp_clear(c, X_RAX, X_R11, LJ_TFUNC);
+-  e_cmp8_mi(c, X_RAX, OFS_FN_FFID, FF_LUA);
++  /* Keep r9 and r11 live at every slow edge, including __call. */
++  {
++    uint8_t op[32];
++    uint32_t i, len = camp_emit_callee(op, ra, c->rax_slot == (int)ra);
++    for (i = 0; i < len; i++) m_u8(c, op[i]);
++  }
++  e_cmp32_ri(c, X_R11, (int32_t)LJ_TFUNC);
++  j_s1 = e_jcc_rel32(c, MJIT_CC_NE);
++  e_cmp8_mi(c, X_R9, OFS_FN_FFID, FF_LUA);
+   j_s2 = e_jcc_rel32(c, MJIT_CC_NE);
+   e_cmp8_mi(c, R_DISP, OFS_DISP_ACTIVE, 0);
+   j_s3 = e_jcc_rel32(c, MJIT_CC_E);
+-  e_mov_rm(c, X_RCX, X_RAX, OFS_FN_PC);
++  e_mov_rm(c, X_RCX, X_R9, OFS_FN_PC);
+   /* CRITICAL: if callee was promoted to Tier-2 BC_JFUNCF, dispatch to Tier-2!
+   ** EXCEPT if callee is flagged SJ_MJIT_F_BRIDGE_ME (recursive/polymorphic):
+   ** keep recursive calls natively in Tier-1.5 instead of ping-ponging into Tier-2! */
+   e_cmp8_mi(c, X_RCX, 0, (uint8_t)BC_JFUNCF);
+@@ -245,8 +253,18 @@ static void e_emit_call(MjitCtx *c, uint32_t pc_idx, uint32_t ra,
+   e_mov_rm(c, X_RAX, X_RCX, OFS_PC2PT_ENTRY);
+   e_test_rr(c, X_RAX, X_RAX);
+   j_s6 = e_jcc_rel32(c, MJIT_CC_E);
+ 
++  /* Most entity and behaviour callbacks discard all results. Only
++  ** specialize after passing the complete Lua call guards. */
++  if (nres1 == 1u) {
++    uint8_t op[32];
++    uint32_t i, len = camp_emit_void_call(op, (uint32_t)frame_delta, nargs1, OFS_L_BASE);
++    if (len) {
++      for (i = 0; i < len; i++) m_u8(c, op[i]);
++      goto call_complete;
++    }
++  }
+   /* DIRECT NATIVE x86-64 CALL! Keep L->base synced for accurate profiler attribution. */
+   e_add_ri(c, R_BASE, frame_delta);
+   e_mov_mr(c, R_L, OFS_L_BASE, R_BASE);
+   e_mov_ri32(c, X_RDX, nargs1);
+@@ -330,8 +348,9 @@ static void e_emit_call(MjitCtx *c, uint32_t pc_idx, uint32_t ra,
+     e_patch_here(c, j_copy_done);
+     e_sub_ri(c, R_BASE, frame_delta);
+   }
+ 
++call_complete:
+   if (c->use_cold) {
+     uint32_t j_inact, done_off, cold_inact, cold_slow;
+     e_cmp8_mi(c, R_DISP, OFS_DISP_ACTIVE, 0);
+     j_inact = e_jcc_rel32(c, MJIT_CC_E);
+@@ -521,36 +540,120 @@ static BCIns mjit_orig_loop_ins(global_State *g, BCIns ins)
+ #endif
+   return ins;
+ }
+ 
++LJ_FUNC uint32_t camp_ic_plan(int32_t *plan, uint32_t len);
++
++LJ_FUNC uint32_t camp_emit_slot(uint8_t *, uint64_t);
++
++/* Emit one in-line IC with a single miss relocation. The caller retains
++** its original type, nil, write-barrier, and metamethod checks. */
++static uint32_t camp_slot(MjitCtx *c, GCstr *key)
++{
++  uint8_t body[64];
++  uint32_t i, len, rel;
++  LJ_STATIC_ASSERT(OFS_TIC_HMASK == 0 && OFS_TIC_OFS == 4);
++  LJ_STATIC_ASSERT(OFS_TAB_HMASK == 52 && OFS_TAB_FREETOP_OFS == 56);
++  LJ_STATIC_ASSERT(OFS_TAB_NODE == 40 && OFS_TAB_ARRAY == 16);
++  LJ_STATIC_ASSERT(OFS_NODE_KEY == 8 && OFS_NODE_VAL == 0 && sizeof(TValue) == 8);
++  LJ_STATIC_ASSERT(SJ_SHAPE_TAG == 0x80000000u && SJ_SHAPE_ID_MASK == 0xffffu);
++  len = camp_emit_slot(body, ((uint64_t)LJ_TSTR << 47) | (uintptr_t)key);
++  rel = len >> 8; len &= 255u;
++  if (!rel || rel+4u > len || len > sizeof(body)) { c->oom = 1; return 0; }
++  rel += (uint32_t)c->len;
++  for (i = 0; i < len; i++) m_u8(c, body[i]);
++  return rel;
++}
++
++LJ_FUNC uint32_t camp_emit_method(uint8_t *, uint32_t, uint32_t, uint32_t, uint32_t);
++LJ_FUNC uint32_t camp_emit_update(uint8_t *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
++
++/* Fuse x.k = x.k op n only across a straight-line sequence. The IC contains
++** an offset, never a retained node. Recheck the full key on each execution.
++** The fast path contains no calls, safepoints or observable partial writes. */
++static int camp_compile_update(MjitCtx *c, uint32_t pc, SJMjitIC *ic, GCstr *ks)
++{
++  const BCIns *b = c->bc + pc;
++  uint32_t ra = bc_a(b[0]), rb = bc_b(b[0]), rc = bc_c(b[0]);
++  uint32_t miss[8], n = 0, i, len, done, kind;
++  BCOp op;
++  uint8_t body[40];
++  uint32_t reread = 256;
++  if (pc + 2u >= c->sizebc || c->is_target[pc+1] || c->is_target[pc+2] ||
++      bc_op(b[2]) != BC_TSETS || bc_a(b[2]) != ra || bc_b(b[2]) != rb ||
++      bc_c(b[2]) != rc || bc_a(b[1]) != ra || bc_b(b[1]) != ra ||
++      OFS_NODE_VAL != 0 || sj_is_std_gkey_str(ks)) return 0;
++  op = bc_op(b[1]);
++  if (op >= BC_ADDVN && op <= BC_MULVN) kind = (uint32_t)(op - BC_ADDVN);
++  else if (op >= BC_ADDVV && op <= BC_MULVV) kind = 3u + (uint32_t)(op - BC_ADDVV);
++  else return 0;
++  if (pc+3u < c->sizebc && !c->is_target[pc+3u] && bc_op(b[3]) == BC_TGETS &&
++      bc_b(b[3]) == rb && bc_c(b[3]) == rc) reread = bc_a(b[3]);
++  len = camp_emit_update(body, kind, ra, rb, bc_c(b[1]), reread);
++  if (!len || len > sizeof(body)) return 0;
++
++  e_mov_ri64(c, X_R8, (uint64_t)(uintptr_t)ic);
++  e_mov_rr(c, X_R11, X_RCX);
++  e_sar_ri(c, X_R11, 47);
++  e_cmp32_ri(c, X_R11, (int32_t)LJ_TTAB);
++  miss[n++] = e_jcc_rel32(c, MJIT_CC_NE);
++  e_mov_rr(c, X_R11, X_RCX);
++  e_cleartp(c, X_R11);
++  /* The old field and result are both doubles. No new GC edge can be
++  ** introduced, even on a black object. All other stores use STUB_TSETS_IC. */
++  e_test8_mi(c, X_R11, OFS_TAB_SJFLAGS, (uint8_t)(SJ_TAB_IS_MT2 | SJ_TAB_EVER_MT));
++  miss[n++] = e_jcc_rel32(c, MJIT_CC_NE);
++  e_cmp_rm(c, X_R11, R_DISP, OFS_DISP_PROP_ENV);
++  miss[n++] = e_jcc_rel32(c, MJIT_CC_E);
++  miss[n++] = camp_slot(c, ks);
++  e_mov_rm(c, X_RAX, X_R10, 0);
++  e_mov_rr(c, X_R9, X_RAX);
++  e_sar_ri(c, X_R9, 47);
++  e_cmp32_ri(c, X_R9, (int32_t)LJ_TISNUM);
++  miss[n++] = e_jcc_rel32(c, MJIT_CC_AE);
++  if (kind >= 3u) miss[n++] = e_check_num_slot(c, bc_c(b[1]), X_R9);
++  e_mov8_mi(c, X_R11, OFS_TAB_NOMM, 0);
++  for (i = 0; i < len; i++) m_u8(c, body[i]);
++  done = e_jmp_rel32(c);
++
++  /* Cold IC, proxy, rehash, coercion or metamethod: run the same three
++  ** stubs at their original PCs. Reload BASE-relative operands after calls. */
++  for (i = 0; i < n; i++) e_patch_here(c, miss[i]);
++  e_mov_rm(c, X_RCX, R_BASE, (int32_t)(rb * 8u));
++  e_mov_rm(c, X_RDX, R_KBASE, -(int32_t)((rc + 1u) * 8u));
++  e_mov_ri32(c, X_RDI, ra | (rb << 8) | ((pc + 1u) << 16));
++  e_mov_ri64(c, X_R8, (uint64_t)(uintptr_t)ic);
++  e_call_stub(c, STUB_TGETS_IC);
++  e_mov_ri32(c, X_RDI, b[1]);
++  e_mov_ri32(c, X_RSI, pc + 2u);
++  e_call_stub(c, STUB_ARITH);
++  e_mov_rm(c, X_RCX, R_BASE, (int32_t)(rb * 8u));
++  e_mov_rm(c, X_RDX, R_KBASE, -(int32_t)((rc + 1u) * 8u));
++  e_mov_ri32(c, X_RDI, ra | (rb << 8) | ((pc + 3u) << 16));
++  e_mov_ri64(c, X_R8, (uint64_t)(uintptr_t)ic);
++  e_call_stub(c, STUB_TSETS_IC);
++  if (reread < 256) {
++    e_mov_rm(c, X_RCX, R_BASE, (int32_t)(rb * 8u));
++    e_mov_rm(c, X_RDX, R_KBASE, -(int32_t)((rc + 1u) * 8u));
++    e_mov_ri32(c, X_RDI, reread | (rb << 8) | ((pc + 4u) << 16));
++    e_mov_ri64(c, X_R8, (uint64_t)(uintptr_t)ic);
++    e_call_stub(c, STUB_TGETS_IC);
++  }
++  e_patch_here(c, done);
++  return reread < 256 ? 3 : 2;
++}
++
+ static int mjit_compile_proto(MjitCtx *c)
+ {
+   global_State *g = G(c->L);
+   GCproto *pt = c->pt;
+   const BCIns *bc = c->bc;
+   uint32_t sizebc = c->sizebc;
+   uint32_t pc;
+   int is_vararg = (pt->flags & PROTO_VARARG) != 0;
++  int ctor = -1;
+ 
+-  for (pc = 1; pc < sizebc; pc++) {
+-    BCIns ins = bc[pc];
+-    BCOp op = bc_op(ins);
+-    switch (op) {
+-    case BC_JMP: case BC_UCLO:
+-    case BC_FORI: case BC_JFORI:
+-    case BC_FORL: case BC_IFORL: case BC_JFORL:
+-    case BC_ITERL: case BC_IITERL: case BC_JITERL:
+-    case BC_ISNEXT: {
+-      BCIns oins = mjit_orig_loop_ins(g, ins);
+-      int32_t tgt = (int32_t)pc + 1 + (int32_t)bc_j(oins);
+-      if (tgt >= 1 && (uint32_t)tgt < sizebc)
+-        c->is_target[tgt] = 1;
+-      break;
+-    }
+-    default:
+-      break;
+-    }
+-  }
++  /* Branch targets were collected together with per-site cache counts. */
+ 
+   /* ---- Function Prologue (fixed CFA = rsp + 16!) ---- */
+   c->bc_off[0] = 0;
+   e_push(c, R_KBASE);
+@@ -611,8 +714,9 @@ static int mjit_compile_proto(MjitCtx *c)
+     BCIns ins = bc[pc];
+     BCOp op = bc_op(ins);
+     uint32_t ra, rb, rc, rd;
+     int next_rax = -1;
++    int32_t hint = -2 - c->bc_off[pc]; /* Read before writing the native offset. */
+ 
+     if (c->oom) return 0;
+     c->bc_off[pc] = (int32_t)c->len;
+     if (c->is_target[pc]) c->rax_slot = -1;
+@@ -632,8 +736,26 @@ static int mjit_compile_proto(MjitCtx *c)
+     rb = bc_b(ins);
+     rc = bc_c(ins);
+     rd = bc_d(ins);
+ 
++    /* Track a fresh constructor only within straight-line initialization.
++    ** Use the full shared write stub for inserts, not an inline overwrite
++    ** probe per literal field. No guards or write barriers are elided. */
++    if (c->is_target[pc]) ctor = -1;
++    if (op == BC_TNEW || op == BC_TDUP) ctor = (int)ra;
++    else if (ctor >= 0) {
++      switch (op) {
++      case BC_TSETS:
++        if (ctor != (int)rb) ctor = -1;
++        break;
++      case BC_MOV: case BC_KSHORT: case BC_KNUM: case BC_KSTR: case BC_KPRI:
++      case BC_UGET: case BC_GGET: case BC_TGETS: case BC_TGETB: case BC_TGETV:
++        if (ctor == (int)ra) ctor = -1;
++        break;
++      default: ctor = -1; break;
++      }
++    }
++
+     switch (op) {
+ 
+     /* -- Moves & Constants ---------------------------------------------- */
+     case BC_MOV:
+@@ -1366,9 +1488,13 @@ static int mjit_compile_proto(MjitCtx *c)
+       if (asize == 0x7ffu) asize = 0x801u;
+       e_mov_ri32(c, X_RDI, ra | ((pc + 1u) << 16));
+       e_mov_ri32(c, X_RSI, rd);
+ #if defined(SJ_USE_SLAB) && LJ_HASJIT
+-      if (rd == 0u || ((rd >> 11) != SJ_TNEW_SINGLE && !g->sj_no_shape && g->sj_tnew_presize &&
++      if ((pt->sj_flags & SJ_PROTO_CAMP_CTOR) && (pt->sj_flags >> 16) == pc + 1u) {
++        /* The shared constructor verifies the current PC, admission and
++        ** GC threshold. Untrained sites still run the C helper. */
++        e_call_stub(c, STUB_TNEW_ZERO);
++      } else if (rd == 0u || ((rd >> 11) != SJ_TNEW_SINGLE && !g->sj_no_shape && g->sj_tnew_presize &&
+                        asize == 0u && hbits >= 1u && hbits <= 4u)) {
+         e_call_stub(c, STUB_TNEW_ZERO);
+       } else if (hbits == 0u && asize <= LJ_MAX_COLOSIZE) {
+         uint32_t sz = (uint32_t)sizeof(GCtab) + asize * (uint32_t)sizeof(TValue);
+@@ -1435,10 +1561,10 @@ static int mjit_compile_proto(MjitCtx *c)
+ 
+     case BC_GGET:
+       e_mov_rm(c, X_RDX, R_KBASE, -(int32_t)((rd + 1u) * 8u));
+       e_mov_ri32(c, X_RDI, ra | ((pc + 1u) << 16));
+-      if (c->gget_ics) {
+-        e_mov_ri64(c, X_R8, (uint64_t)(uintptr_t)&c->gget_ics[c->gget_ic_next++]);
++      if (c->gget_ics && hint >= 0) {
++        e_mov_ri64(c, X_R8, (uint64_t)(uintptr_t)&c->gget_ics[hint]);
+         e_call_stub(c, STUB_GGET_IC);
+       } else {
+         e_call_stub(c, STUB_GGET);
+       }
+@@ -1450,45 +1576,55 @@ static int mjit_compile_proto(MjitCtx *c)
+       e_call_stub(c, STUB_GSET);
+       break;
+ 
+     case BC_TGETS:
++      if (c->tab_ics && hint >= 0 && pc > 1u && bc_op(bc[pc-1]) == BC_MOV &&
++          bc_a(bc[pc-1]) == ra + 1u + LJ_FR2 && bc_d(bc[pc-1]) == rb) {
++        GCstr *ks = gco2str(proto_kgc(pt, ~(ptrdiff_t)rc));
++        uint8_t opbuf[32];
++        uint32_t i, len = camp_emit_method(opbuf, ra | (rb << 8) | ((pc + 1u) << 16),
++                                          rc, ks->sid, c->rax_slot == (int)bc_a(bc[pc-1]));
++        e_mov_ri64(c, X_R8, (uint64_t)(uintptr_t)&c->tab_ics[hint]);
++        for (i = 0; i < len; i++) m_u8(c, opbuf[i]);
++        e_call_stub(c, STUB_CAMP_METHOD);
++        break;
++      }
+       if (c->rax_slot == (int)rb) e_mov_rr(c, X_RCX, X_RAX);
+       else e_mov_rm(c, X_RCX, R_BASE, (int32_t)(rb * 8u));
+-      if (c->tab_ics) {
+-        SJMjitIC *ic = &c->tab_ics[c->tab_ic_next++];
++      if (c->tab_ics && hint >= 0) {
++        SJMjitIC *ic = &c->tab_ics[hint];
+         GCstr *ks = gco2str(proto_kgc(pt, ~(ptrdiff_t)rc));
+-        uint32_t j_m1, j_m2, j_m3, j_m4, j_m5, j_done;
++        uint32_t j_m1, j_m5, j_done, miss_slot;
++        int skip = camp_compile_update(c, pc, ic, ks);
++        if (skip) {
++          c->bc_off[pc+1] = c->bc_off[pc+2] = c->bc_off[pc];
++          if (skip == 3) c->bc_off[pc+3] = c->bc_off[pc];
++          pc += (uint32_t)skip;
++          break;
++        }
++        /* Chained component reads share the learned offset path below.
++        ** A collision must not pay for a primary probe followed by an
++        ** identical second lookup. Retain the register for the next read. */
+         /* Compact rel8 inline own-field IC hit + rax_slot carry (smaller hot path & total MCode). */
+         e_mov_ri64(c, X_R8, (uint64_t)(uintptr_t)ic);
+         e_mov_rr(c, X_R11, X_RCX);
+         e_sar_ri(c, X_R11, 47);
+         e_cmp32_ri(c, X_R11, (int32_t)LJ_TTAB);
+         j_m1 = e_branch8(c, MJIT_CC_NE);
+         e_mov_rr(c, X_R11, X_RCX);
+         e_cleartp(c, X_R11);
+-        e_mov32_rm(c, X_R10, X_R8, OFS_TIC_HMASK);
+-        e_test32_rr(c, X_R10, X_R10);
+-        j_m2 = e_branch8(c, MJIT_CC_E);
+-        e_cmp32_rm(c, X_R10, X_R11, OFS_TAB_HMASK);
+-        j_m3 = e_branch8(c, MJIT_CC_NE);
+-        e_mov32_rm(c, X_R10, X_R8, OFS_TIC_OFS);
+-        e_add_rm(c, X_R10, X_R11, OFS_TAB_NODE);
+-        e_mov_ri64(c, X_R9, ((uint64_t)LJ_TSTR << 47) | (uintptr_t)ks);
+-        e_cmp_rm(c, X_R9, X_R10, OFS_NODE_KEY);
+-        j_m4 = e_branch8(c, MJIT_CC_NE);
++        miss_slot = camp_slot(c, ks);
+         e_mov_rm(c, X_RAX, X_R10, OFS_NODE_VAL);
+         e_cmp_ri(c, X_RAX, -1);
+         j_m5 = e_branch8(c, MJIT_CC_E);
+         e_mov_mr(c, R_BASE, (int32_t)(ra * 8u), X_RAX);
+         j_done = e_branch8(c, -1);
+         e_patch8_here(c, j_m1);
+-        e_patch8_here(c, j_m2);
+-        e_patch8_here(c, j_m3);
+-        e_patch8_here(c, j_m4);
++        e_patch_here(c, miss_slot);
+         e_patch8_here(c, j_m5);
+         e_mov_rm(c, X_RDX, R_KBASE, -(int32_t)((rc + 1u) * 8u));
+         e_mov_ri32(c, X_RDI, ra | (rb << 8) | ((pc + 1u) << 16));
+-        e_call_stub(c, STUB_TGETS_IC);
++        e_call_stub(c, STUB_TGETS_MISS);
+         e_mov_rm(c, X_RAX, R_BASE, (int32_t)(ra * 8u));
+         e_patch8_here(c, j_done);
+         next_rax = (int)ra;
+       } else {
+@@ -1500,18 +1636,25 @@ static int mjit_compile_proto(MjitCtx *c)
+ 
+     case BC_TSETS:
+       if (c->rax_slot == (int)rb) e_mov_rr(c, X_RCX, X_RAX);
+       else e_mov_rm(c, X_RCX, R_BASE, (int32_t)(rb * 8u));
+-      if (c->tab_ics) {
+-        SJMjitIC *ic = &c->tab_ics[c->tab_ic_next++];
++      if (c->tab_ics && hint >= 0) {
++        SJMjitIC *ic = &c->tab_ics[hint];
+         GCstr *ks = gco2str(proto_kgc(pt, ~(ptrdiff_t)rc));
+-        uint32_t j_m1, j_m2, j_m3, j_m5, j_m5b = 0, j_m6, j_m7, j_m8, j_m9, j_done;
++        uint32_t j_m1, j_m2, j_m3, j_m5, j_m5b = 0, j_m9, j_done, miss_slot;
++        if (ctor == (int)rb) {
++          e_mov_ri64(c, X_R8, (uint64_t)(uintptr_t)ic);
++          e_mov_rm(c, X_RDX, R_KBASE, -(int32_t)((rc + 1u) * 8u));
++          e_mov_ri32(c, X_RDI, ra | (rb << 8) | ((pc + 1u) << 16));
++          e_call_stub(c, STUB_TSETS_IC);
++          break;
++        }
+         /* Compact rel8 inline existing-field overwrite IC hit + rax_slot carry! */
+         e_mov_ri64(c, X_R8, (uint64_t)(uintptr_t)ic);
+         e_mov_rr(c, X_R11, X_RCX);
+         e_sar_ri(c, X_R11, 47);
+         e_cmp32_ri(c, X_R11, (int32_t)LJ_TTAB);
+-        j_m1 = e_branch8(c, MJIT_CC_NE);
++        j_m1 = e_jcc_rel32(c, MJIT_CC_NE);
+         e_mov_rr(c, X_R11, X_RCX);
+         e_cleartp(c, X_R11);
+         e_test8_mi(c, X_R11, OFS_TAB_MARKED, (uint8_t)LJ_GC_BLACK);
+         j_m2 = e_branch8(c, MJIT_CC_NE);
+@@ -1522,33 +1665,22 @@ static int mjit_compile_proto(MjitCtx *c)
+         if (sj_is_std_gkey_str(ks)) {
+           e_cmp_rm(c, X_R11, R_DISP, OFS_DISP_G_STD_ENV);
+           j_m5b = e_branch8(c, MJIT_CC_E);
+         }
+-        e_mov32_rm(c, X_R10, X_R8, OFS_TIC_HMASK);
+-        e_test32_rr(c, X_R10, X_R10);
+-        j_m6 = e_branch8(c, MJIT_CC_E);
+-        e_cmp32_rm(c, X_R10, X_R11, OFS_TAB_HMASK);
+-        j_m7 = e_branch8(c, MJIT_CC_NE);
+-        e_mov32_rm(c, X_R10, X_R8, OFS_TIC_OFS);
+-        e_add_rm(c, X_R10, X_R11, OFS_TAB_NODE);
+-        e_mov_ri64(c, X_R9, ((uint64_t)LJ_TSTR << 47) | (uintptr_t)ks);
+-        e_cmp_rm(c, X_R9, X_R10, OFS_NODE_KEY);
+-        j_m8 = e_branch8(c, MJIT_CC_NE);
++        miss_slot = camp_slot(c, ks);
+         e_cmp64_mi32(c, X_R10, OFS_NODE_VAL, -1);
+         j_m9 = e_branch8(c, MJIT_CC_E);
+         e_mov8_mi(c, X_R11, OFS_TAB_NOMM, 0);
+         if (c->rax_slot != (int)ra)
+           e_mov_rm(c, X_RAX, R_BASE, (int32_t)(ra * 8u));
+         e_mov_mr(c, X_R10, OFS_NODE_VAL, X_RAX);
+         j_done = e_branch8(c, -1);
+-        e_patch8_here(c, j_m1);
++        e_patch_here(c, j_m1);
+         e_patch8_here(c, j_m2);
+         e_patch8_here(c, j_m3);
+         e_patch8_here(c, j_m5);
+         if (j_m5b) e_patch8_here(c, j_m5b);
+-        e_patch8_here(c, j_m6);
+-        e_patch8_here(c, j_m7);
+-        e_patch8_here(c, j_m8);
++        e_patch_here(c, miss_slot);
+         e_patch8_here(c, j_m9);
+         e_mov_rm(c, X_RDX, R_KBASE, -(int32_t)((rc + 1u) * 8u));
+         e_mov_ri32(c, X_RDI, ra | (rb << 8) | ((pc + 1u) << 16));
+         e_call_stub(c, STUB_TSETS_IC);
+@@ -1903,8 +2035,10 @@ static int mjit_compile_proto(MjitCtx *c)
+ static void *mjit_compile_impl(lua_State *L, GCproto *pt)
+ {
+   global_State *g = G(L);
+   SJMjitState *ms;
++  SJMjitMeta *meta = NULL;
++  int fresh = 0;
+   MjitCtx ctx;
+   uint64_t t0;
+   void *entry = NULL;
+ 
+@@ -1936,31 +2070,64 @@ static void *mjit_compile_impl(lua_State *L, GCproto *pt)
+   ctx.L = L;
+   ctx.pt = pt;
+   ctx.bc = proto_bc(pt);
+   ctx.sizebc = pt->sizebc;
+-  ctx.bc_off = (int32_t *)malloc(pt->sizebc * sizeof(int32_t));
+-  ctx.is_target = (uint8_t *)calloc(pt->sizebc, 1);
+-  if (!ctx.bc_off || !ctx.is_target) {
+-    free(ctx.bc_off);
+-    free(ctx.is_target);
+-    pt->sj_mjit_flags |= (uint16_t)SJ_MJIT_F_FAILED;
+-    ms->stats.failed_funcs++;
+-    return NULL;
++  {
++    size_t need = (sizeof(int32_t) + 1u) * pt->sizebc;
++    size_t cap = ms->camp_cap[0];
++    void *work = ms->camp_buf[0];
++    if (cap < need) {
++      cap = (need + 1023u) & ~(size_t)1023u;
++      work = realloc(work, cap);
++      if (!work) {
++        pt->sj_mjit_flags |= (uint16_t)SJ_MJIT_F_FAILED;
++        ms->stats.failed_funcs++;
++        return NULL;
++      }
++    }
++    ctx.bc_off = (int32_t *)work;
++    ctx.is_target = (uint8_t *)(ctx.bc_off + pt->sizebc);
++    ctx.camp_workspace = cap;
++    memset(ctx.bc_off, -1, pt->sizebc * sizeof(int32_t));
++    memset(ctx.is_target, 0, pt->sizebc);
++    ctx.buf = (uint8_t *)ms->camp_buf[1]; ctx.cap = ms->camp_cap[1];
++    ctx.cold_buf = (uint8_t *)ms->camp_buf[2]; ctx.cold_cap = ms->camp_cap[2];
++    ctx.fixups = (MjitFixup *)ms->camp_buf[3]; ctx.capfixups = (uint32_t)ms->camp_cap[3];
++    ctx.sfixups = (MjitStubFixup *)ms->camp_buf[4]; ctx.capsfixups = (uint32_t)ms->camp_cap[4];
++    ctx.cold_sfixups = (MjitStubFixup *)ms->camp_buf[5]; ctx.capcold_sfixups = (uint32_t)ms->camp_cap[5];
++    ctx.h2c_fixups = (MjitColdJmp *)ms->camp_buf[6]; ctx.caph2c = (uint32_t)ms->camp_cap[6];
++    ctx.c2h_fixups = (MjitColdJmp *)ms->camp_buf[7]; ctx.capc2h = (uint32_t)ms->camp_cap[7];
++    memset(ms->camp_buf, 0, sizeof(ms->camp_buf));
++    memset(ms->camp_cap, 0, sizeof(ms->camp_cap));
+   }
+-  memset(ctx.bc_off, -1, pt->sizebc * sizeof(int32_t));
+ 
+   /* Allocate or reuse per-site BC_GGET, BC_TGETS/BC_TSETS & BC_CALL Direct-Bridge IC arrays. */
+   {
+-    SJMjitMeta *existing = (SJMjitMeta *)pt->sj_mjit_meta;
+     uint32_t ngget = 0, ncall = 0, ntab = 0, i;
++    uint32_t hints = 0;
+     int has_loop = 0;
+     for (i = 1u; i < pt->sizebc; i++) {
+       BCIns ins = ctx.bc[i];
+       BCOp op = bc_op(ins);
++      switch (op) {
++      case BC_JMP: case BC_UCLO:
++      case BC_FORI: case BC_JFORI:
++      case BC_FORL: case BC_IFORL: case BC_JFORL:
++      case BC_ITERL: case BC_IITERL: case BC_JITERL:
++      case BC_ISNEXT: {
++        BCIns original = mjit_orig_loop_ins(g, ins);
++        int32_t target = (int32_t)i + 1 + (int32_t)bc_j(original);
++        if (target >= 1 && (uint32_t)target < pt->sizebc) ctx.is_target[target] = 1;
++        break;
++      }
++      default: break;
++      }
+       if (op == BC_GGET) {
+-        ngget++;
++        ctx.bc_off[i] = (int32_t)(0x10000u | bc_d(ins));
++        hints++;
+       } else if (op == BC_TGETS || op == BC_TSETS) {
+-        ntab++;
++        ctx.bc_off[i] = (int32_t)((bc_b(ins) << 8) | bc_c(ins));
++        hints++;
+       } else if (op == BC_CALL) {
+         uint32_t rb = bc_b(ins), rc = bc_c(ins);
+         if (rb >= 1u && rb <= 4u && rc >= 2u) ncall++;
+       } else if (op == BC_FORL || op == BC_IFORL || op == BC_JFORL ||
+@@ -1969,43 +2136,57 @@ static void *mjit_compile_impl(lua_State *L, GCproto *pt)
+                  op == BC_JLOOP) {
+         has_loop = 1;
+       }
+     }
++    if (hints) {
++      uint32_t counts = camp_ic_plan(ctx.bc_off, pt->sizebc);
++      ntab = counts & 65535u;
++      ngget = counts >> 16;
++    }
+     if (has_loop) {
+       pt->sj_mjit_flags |= (uint16_t)SJ_MJIT_F_HAS_LOOP;
+       ctx.use_cold = 1;
+     }
+-    if (ngget > 0) {
+-      if (existing && existing->gget_ics && existing->ngget_ics == ngget) {
+-        memset(existing->gget_ics, 0, ngget * sizeof(SJMjitGGetIC));
+-        ctx.gget_ics = existing->gget_ics;
+-      } else {
+-        ctx.gget_ics = (SJMjitGGetIC *)calloc(ngget, sizeof(SJMjitGGetIC));
+-      }
+-    }
+-    if (ntab > 0) {
+-      if (existing && existing->tab_ics && existing->ntab_ics == ntab) {
+-        memset(existing->tab_ics, 0, ntab * sizeof(SJMjitIC));
+-        ctx.tab_ics = existing->tab_ics;
+-      } else {
+-        ctx.tab_ics = (SJMjitIC *)calloc(ntab, sizeof(SJMjitIC));
+-      }
++    /* Each count is bounded by sizebc <= 4096. Keep a single aligned
++    ** allocation alive for as long as any code can refer to this proto. */
++    meta = (SJMjitMeta *)pt->sj_mjit_meta;
++    if (!meta) {
++      size_t bytes = sizeof(*meta) + ncall * sizeof(SJMjitCallSite) +
++                     ntab * sizeof(SJMjitIC) + ngget * sizeof(SJMjitGGetIC);
++      meta = (SJMjitMeta *)calloc(1, bytes);
++      if (!meta) goto finish_compile;
++      meta->pt = pt;
++      meta->ncall = (uint16_t)ncall;
++      meta->ntab = (uint16_t)ntab;
++      meta->ngget = (uint16_t)ngget;
++      fresh = 1;
+     }
+-    if (ncall > 0) {
+-      if (existing && existing->call_ics && existing->ncall_ics == ncall) {
+-        memset(existing->call_ics, 0, ncall * sizeof(SJMjitCallIC));
+-        ctx.call_ics = existing->call_ics;
+-      } else {
+-        ctx.call_ics = (SJMjitCallIC *)calloc(ncall, sizeof(SJMjitCallIC));
++    /* Old return addresses can still refer to the previous layout.
++    ** If the shape changed, emit normal uncached operations instead. */
++    if (meta->ncall == ncall && meta->ntab == ntab && meta->ngget == ngget) {
++      SJMjitCallSite *sites = camp_meta_sites(meta);
++      SJMjitIC *tabs = (SJMjitIC *)(sites + ncall);
++      SJMjitGGetIC *globals = (SJMjitGGetIC *)(tabs + ntab);
++      if (!fresh) {
++        memset(tabs, 0, ntab * sizeof(*tabs) + ngget * sizeof(*globals));
++        for (i = 0; i < ncall; i++) {
++          SJMjitCallIC *body = sites[i].cache;
++          if (body) {
++            memset(body, 0, sizeof(*body));
++            body->site.cache = body;
++          }
++        }
+       }
++      ctx.call_ics = ncall ? sites : NULL;
++      ctx.tab_ics = ntab ? tabs : NULL;
++      ctx.gget_ics = ngget ? globals : NULL;
+     }
+   }
+ 
+   if (mjit_compile_proto(&ctx) && ctx.len > 0) {
+     SJMjitArena *arena = NULL;
+     entry = mjit_arena_alloc(ms, ctx.len, &arena);
+     if (entry && arena) {
+-      SJMjitMeta *meta = (SJMjitMeta *)pt->sj_mjit_meta;
+       uint32_t i;
+       memcpy(entry, ctx.buf, ctx.len);
+       /* Patch all 5-byte `call/jmp rel32` shared stub references against this arena! */
+       for (i = 0; i < ctx.nsfixups; i++) {
+@@ -2015,45 +2196,14 @@ static void *mjit_compile_impl(lua_State *L, GCproto *pt)
+         intptr_t next_ip = (intptr_t)((uint8_t *)entry + pos + 4u);
+         int32_t rel = (int32_t)(stub_addr - next_ip);
+         memcpy((uint8_t *)entry + pos, &rel, 4);
+       }
+-      if (!meta) {
+-        meta = (SJMjitMeta *)calloc(1, sizeof(SJMjitMeta));
+-        if (meta) {
+-          meta->pt = pt;
+-          meta->next = ms->metas;
+-          if (ms->metas) ms->metas->prev = meta;
+-          ms->metas = meta;
+-          pt->sj_mjit_meta = meta;
+-        }
+-      }
+-      /* Generated code embeds IC addresses. Do not publish an entry
+-      ** whose metadata allocation failed and whose ICs will be freed. */
+-      if (!meta) {
+-        entry = NULL;
+-        goto finish_compile;
+-      }
+-      {
+-        meta->entry = entry;
+-        meta->code_size = (uint32_t)ctx.len;
+-        if (ctx.gget_ics && meta->gget_ics != ctx.gget_ics) {
+-          free(meta->gget_ics);
+-          meta->gget_ics = ctx.gget_ics;
+-          meta->ngget_ics = ctx.gget_ic_next;
+-        }
+-        ctx.gget_ics = NULL;	/* Ownership transferred to meta! */
+-        if (ctx.call_ics && meta->call_ics != ctx.call_ics) {
+-          free(meta->call_ics);
+-          meta->call_ics = ctx.call_ics;
+-          meta->ncall_ics = ctx.call_ic_next;
+-        }
+-        ctx.call_ics = NULL;	/* Ownership transferred to meta! */
+-        if (ctx.tab_ics && meta->tab_ics != ctx.tab_ics) {
+-          free(meta->tab_ics);
+-          meta->tab_ics = ctx.tab_ics;
+-          meta->ntab_ics = ctx.tab_ic_next;
+-        }
+-        ctx.tab_ics = NULL;	/* Ownership transferred to meta! */
++      if (fresh) {
++        meta->next = ms->metas;
++        if (ms->metas) ms->metas->prev = meta;
++        ms->metas = meta;
++        pt->sj_mjit_meta = meta;
++        fresh = 0;
+       }
+       /* Arm 3-Tier promotion counter for eligible fixed-arg monomorphic protos
+       ** (thrashing short BC_JFUNCF roots auto-demote surgically via SJ_MJIT_F_NO_T2_FUNC). */
+       if (!(pt->flags & PROTO_VARARG) && g->sj_mjit_t2_hotfunc > 0 &&
+@@ -2089,26 +2239,26 @@ finish_compile:
+   if (!entry) {
+     pt->sj_mjit_flags |= (uint16_t)SJ_MJIT_F_FAILED;
+     ms->stats.failed_funcs++;
+   }
+-  if (ctx.gget_ics &&
+-      (!pt->sj_mjit_meta || ((SJMjitMeta *)pt->sj_mjit_meta)->gget_ics != ctx.gget_ics))
+-    free(ctx.gget_ics);
+-  if (ctx.call_ics &&
+-      (!pt->sj_mjit_meta || ((SJMjitMeta *)pt->sj_mjit_meta)->call_ics != ctx.call_ics))
+-    free(ctx.call_ics);
+-  if (ctx.tab_ics &&
+-      (!pt->sj_mjit_meta || ((SJMjitMeta *)pt->sj_mjit_meta)->tab_ics != ctx.tab_ics))
+-    free(ctx.tab_ics);
+-  free(ctx.fixups);
+-  free(ctx.sfixups);
+-  free(ctx.buf);
+-  free(ctx.cold_buf);
+-  free(ctx.cold_sfixups);
+-  free(ctx.h2c_fixups);
+-  free(ctx.c2h_fixups);
+-  free(ctx.bc_off);
+-  free(ctx.is_target);
++  if (fresh) camp_meta_destroy(meta);
++  /* Keep only short-method scratch. Never retain bytecode, generated
++  ** executable memory, closures, inline caches or live references here.
++  ** The detached ownership also handles nested compiler invocations. */
++  {
++    void *ptrs[8] = {ctx.bc_off, ctx.buf, ctx.cold_buf, ctx.fixups, ctx.sfixups,
++                     ctx.cold_sfixups, ctx.h2c_fixups, ctx.c2h_fixups};
++    size_t caps[8] = {ctx.camp_workspace, ctx.cap, ctx.cold_cap, ctx.capfixups,
++                      ctx.capsfixups, ctx.capcold_sfixups, ctx.caph2c, ctx.capc2h};
++    static const size_t limits[8] = {20480, 16384, 8192, 512, 512, 256, 256, 256};
++    unsigned k;
++    for (k = 0; k < 8; k++) {
++      if (ptrs[k] && !ms->camp_buf[k] && caps[k] <= limits[k]) {
++        ms->camp_buf[k] = ptrs[k];
++        ms->camp_cap[k] = caps[k];
++      } else free(ptrs[k]);
++    }
++  }
+   return entry;
+ }
+ 
+ /* Experimental admission control for synchronous method compilation. */
+diff --git a/vm/src/vm_x64.dasc b/vm/src/vm_x64.dasc
+index 5795039d553e1ccc126fcba84bfbf4237167d746..8c9fdb15a082e5bfac721a45ffcd8e09a9732a28 100644
+--- a/vm/src/vm_x64.dasc
++++ b/vm/src/vm_x64.dasc
+@@ -3412,9 +3412,9 @@ static void build_subroutines(BuildCtx *ctx)
+   |  movzx ecx, byte [DISPATCH+DISPATCH_GL(gc.currentwhite)]
+   |  and ecx, LJ_GC_WHITES
+   |  or ecx, (((uint32_t)(uint8_t)(~LJ_TTAB) << 8) | ((uint32_t)SJ_TAB_NOMM_INIT << 16))
+   |  mov dword TAB:rax->marked, ecx	// marked, gct, nomm, colo=0
+-  |  mov dword TAB:rax->sj_fb_slot, 0
++  |  mov dword TAB:rax->sj_fb_slot, ((uint32_t)SJ_CAMP_LUA_EMPTY << 16)
+   |  mov qword TAB:rax->array, 0
+   |  mov qword TAB:rax->metatable, 0
+   |  mov qword TAB:rax->asize, 0	// asize = 0, hmask = 0
+   |  lea rcx, [DISPATCH+DISPATCH_GL(nilnode)]
+@@ -4581,8 +4581,44 @@ static void build_subroutines(BuildCtx *ctx)
+   |// Output: rax = GCtab * (or NULL -> clean side-exit to interpreter to train/grow).
+   |// Clobbers: rax, rcx, rdx, flags. Preserves ALL other GPRs and ALL XMMs.
+   |->vm_tnew_fb_fast:
+   |  endbr
++  |  // Only admitted fixed constructors reach this entry with nonzero D
++  |  // in selective mode. Check the exact proto PC before using its class.
++  |  cmp word [rdx-2], 0
++  |  je >6
++  |  cmp byte [DISPATCH+DISPATCH_GL(sj_no_shape)], SJ_CAMP_RECORDS
++  |  jne >6
++  |  mov rcx, [rcx+(int)offsetof(GCfuncL, pc)]
++  |  test byte [rcx+PC2PROTO(sj_flags)], SJ_PROTO_CAMP_CTOR
++  |  jz >7
++  |  movzx eax, word [rcx+PC2PROTO(sj_flags)+2]
++  |  lea rax, [rcx+rax*4]
++  |  cmp rax, rdx
++  |  jne >7
++  |  movzx eax, byte [rcx+PC2PROTO(sj_flags)+1]
++  |  sub eax, 130
++  |  cmp eax, 6
++  |  jbe >5
++  |  // Only the two larger admitted classes: 12 and 16 values.
++  |  cmp eax, 10
++  |  je >4
++  |  cmp eax, 14
++  |  jne >7
++  |4:
++  |  add eax, 6
++  |  shr eax, 1
++  |5:
++  |  push r8; push r9; push r10
++  |  shr eax, 1
++  |  shl eax, 5
++  |  lea r10, [DISPATCH+rax+DISPATCH_GG(camp_ctor_fb)]
++  |  mov r9d, -1
++  |  jmp ->vm_tnew_shape_fast_in
++  |7:
++  |  xor eax, eax
++  |  ret
++  |6:
+   |  cmp byte [DISPATCH+DISPATCH_GL(sj_tnew_presize)], 0
+   |  je ->vm_tnew_empty_fast
+   |  // R28A-P6A + R33A-SJShape: L1-resident per-closure tpl_id / shape fb_slot bypass!
+   |  movzx eax, word [rcx+(int)offsetof(GCfuncL, sj_tnew_slot)]
+@@ -7225,9 +7261,28 @@ static void build_ins(BuildCtx *ctx, BCOp op, int defop)
+     |7:
+     |  test RDd, 0x7ff
+     |  jnz >8
+     |  cmp TMPRd, 4
+-    |  ja >9
++    |  jbe >2
++    |  cmp TMPRd, SJ_TNEW_SINGLE
++    |  jne >9
++    |  cmp byte [DISPATCH+DISPATCH_GL(sj_no_shape)], SJ_CAMP_RECORDS
++    |  jne >9
++    |2:
++    |  cmp byte [DISPATCH+DISPATCH_GL(sj_no_shape)], SJ_CAMP_RECORDS
++    |  jne >3
++    |  mov ITYPE, L:RB->base
++    |  mov ITYPE, [ITYPE-16]
++    |  cleartp LFUNC:ITYPE
++    |  mov ITYPE, LFUNC:ITYPE->pc
++    |  test byte [ITYPE+PC2PROTO(sj_flags)], (SJ_PROTO_CAMP_DATA|SJ_PROTO_CAMP_CTOR)
++    |  jz >9
++    |  mov [DISPATCH+DISPATCH_GL(cur_L)], L:RB
++    |  mov L:CARG1, L:RB
++    |  mov CARG2, PC
++    |  call extern lj_tab_new_fb
++    |  jmp >6
++    |3:
+     |  cmp byte [DISPATCH+DISPATCH_GL(sj_no_shape)], 0
+     |  jne >9
+     |  cmp byte [DISPATCH+DISPATCH_GL(sj_tnew_presize)], 0
+     |  jne >4				// R34A: route record literal BC_TNEW(0,1..4) through SJTNewFB!

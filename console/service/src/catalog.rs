@@ -11,10 +11,33 @@ use std::{
 
 pub const GAME: &str = "bin64/dontstarve_dedicated_server_nullrenderer_x64";
 pub const CAMPFIRE_DIR: &str = concat!("campfire-", camp_core::campfire_vm_version!());
+pub const MEMORY_DIR: &str = concat!("campfire-", camp_core::campfire_memory_version!());
+pub const RESOURCE_FILE: &str = "libcamp_resources.so";
+pub const RESOURCE_LIB: (u64, &str) = (
+    36_272,
+    "a8ad2bcee0efbc71df040a6e3a5553839fca90cf454b5dce5af668c2135222fc",
+);
+pub const MEMORY_LIB: (u64, &str) = (
+    1_766_552,
+    "5b431eaebd2ceb21e9520adf185caa98710724e588a90d42afd00afc83ddee8d",
+);
+pub const BASE_DIR: &str = concat!("campfire-", camp_core::campfire_base_version!());
 pub const CAMPFIRE_LIB: (u64, &str) = (
-    1643088,
+    1_728_864,
+    "b2898bd2f0d4dbb4eeb347b60195817ee133dece15475ad0386b6c394a3453ea",
+);
+pub const BASE_LIB: (u64, &str) = (
+    1_643_088,
     "2aa93107393d7f0cc3121230289befff6e64d3dc45401ba698ed0e46a973f2ab",
 );
+pub fn bundled(build: CampfireBuild) -> (&'static str, (u64, &'static str)) {
+    match build {
+        CampfireBuild::Base => (BASE_DIR, BASE_LIB),
+        CampfireBuild::Preview => (CAMPFIRE_DIR, CAMPFIRE_LIB),
+        CampfireBuild::Memory => (MEMORY_DIR, MEMORY_LIB),
+    }
+}
+
 pub const LIBS: [(u64, &str); 2] = [
     (
         2130240,
@@ -103,11 +126,16 @@ pub fn ver(s: &str) -> Option<[u32; 3]> {
 // a file dropped next to a stock install nor a missing pointer can add builds.
 pub fn manifest(dir: &Path) -> Result<Manifest, String> {
     let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    if name == CAMPFIRE_DIR {
+    if matches!(name, CAMPFIRE_DIR | BASE_DIR | MEMORY_DIR) {
         // Same supported game binaries and unmodified upstream loader.
         // Upstream release selection never extends this compatibility list.
         let mut base = built_in();
-        base.libs[1] = (CAMPFIRE_LIB.0, CAMPFIRE_LIB.1.into());
+        let (size, digest) = match name {
+            BASE_DIR => BASE_LIB,
+            MEMORY_DIR => MEMORY_LIB,
+            _ => CAMPFIRE_LIB,
+        };
+        base.libs[1] = (size, digest.into());
         return Ok(base);
     }
     if name == "engine" || name == format!("starvejit-{SJ_VERSION}") {
@@ -151,6 +179,15 @@ pub fn verify(dir: &Path) -> Result<(), String> {
             || digest(&p, size).as_deref().ok() != Some(expected.as_str())
         {
             return Err(format!("{name} 缺失或校验不符，请停服后恢复或切换版本"));
+        }
+    }
+    if dir.file_name().and_then(|n| n.to_str()) == Some(MEMORY_DIR) {
+        let p = dir.join(RESOURCE_FILE);
+        if p.is_symlink()
+            || !p.is_file()
+            || digest(&p, RESOURCE_LIB.0).as_deref().ok() != Some(RESOURCE_LIB.1)
+        {
+            return Err("营火原生资源库缺失或校验不符，请停服后修复营火低配优化版".into());
         }
     }
     Ok(())

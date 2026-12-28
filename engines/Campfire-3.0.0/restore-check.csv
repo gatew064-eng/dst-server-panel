@@ -1,0 +1,4 @@
+version,source,blocks,block_kib,median_ns,p95_ns,max_ns,peer_exact_blocks,receiver_restored_kib,provider_restored_kib
+2.6.13,synthetic,48,64,66750,336400,1102800,52,3544,472
+2.6.14,synthetic,48,64,21100,31700,53600,52,3544,472
+3.0.0,synthetic_tail_write,48,64,116700,222400,478600,52,3552,480

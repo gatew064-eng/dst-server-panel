@@ -119,6 +119,32 @@ fn load(pid: u32) -> (u64, u64, Option<u64>, Option<usize>) {
 // A world reaching "ready", an installed library or a log mentioning a
 // mod name containing "StarveJIT" is not such a receipt.
 fn observe(s: &mut Shard, line: &str, build: &str) {
+    // The resource worker may finish after the world is ready. Its numeric
+    // counters are informational only and cannot promote the JIT load state.
+    if s.resource_requested {
+        if let Some(receipt) = line.strip_prefix("[camp-native] ") {
+            match receipt {
+                "enabled 1" => s.resource_enabled = Some(true),
+                "enabled 0" | "unsupported build 1" => s.resource_enabled = Some(false),
+                "resource archive role 2" if s.resource_enabled == Some(true) => {
+                    s.resource_received = true;
+                }
+                _ if s.resource_enabled == Some(true) => {
+                    if let Some(n) = receipt.strip_prefix("packed net saving KiB ") {
+                        if let Ok(kib) = n.parse::<u32>() {
+                            s.resource_saved_kib = Some(kib);
+                        }
+                    } else if let Some(n) = receipt.strip_prefix("resource archive exact records ") {
+                        if let Ok(records) = n.parse::<u32>() {
+                            s.resource_archive_records = Some(records);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+    }
     if s.engine == LoadState::Stock || s.state != "starting" {
         return;
     }
@@ -160,12 +186,39 @@ fn observe(s: &mut Shard, line: &str, build: &str) {
         s.engine_note = "引擎加载失败，请检查安装或停服切回原版".into();
     }
 }
-// Both variants use the upstream loader. Its JIT=ON message does not say
+#[cfg(test)]
+#[test]
+fn native_receipts_are_optional_and_independent_of_jit() {
+    let mut s = Shard {
+        engine: LoadState::Pending,
+        state: "running".into(),
+        ..Default::default()
+    };
+    observe(&mut s, "[camp-native] enabled 1", "768999");
+    assert_eq!(s.resource_enabled, None);
+    s.resource_requested = true;
+    observe(&mut s, "[camp-native] enabled 1", "768999");
+    observe(&mut s, "[camp-native] packed net saving KiB 512", "768999");
+    observe(&mut s, "[camp-native] resource archive role 1", "768999");
+    assert!(!s.resource_received);
+    observe(&mut s, "[camp-native] resource archive role 2", "768999");
+    observe(&mut s, "[camp-native] resource archive exact records 52", "768999");
+    observe(&mut s, "[camp-native] resource archive exact records -1", "768999");
+    assert!(s.resource_received);
+    assert_eq!(s.resource_archive_records, Some(52));
+    assert_eq!(s.resource_saved_kib, Some(512));
+    assert_eq!(s.engine, LoadState::Pending);
+}
+
+// All bundled variants use the upstream loader. Its JIT=ON message does not say
 // which VM actually satisfied the dependency. Check the executable mappings
 // once per launch, against the exact files this supervisor just verified.
 fn mapped_campfire(pid: u32, dir: &std::path::Path) -> bool {
     use std::os::unix::fs::MetadataExt;
-    if dir.file_name().and_then(|p| p.to_str()) != Some(catalog::CAMPFIRE_DIR) {
+    if !matches!(
+        dir.file_name().and_then(|p| p.to_str()),
+        Some(catalog::CAMPFIRE_DIR | catalog::BASE_DIR | catalog::MEMORY_DIR)
+    ) {
         return false;
     }
     let Ok(maps) = fs::read_to_string(format!("/proc/{pid}/maps")) else {
@@ -427,6 +480,7 @@ pub struct Engine<'a> {
     child: [Option<Process>; 2],
     pub state: Status,
     since: Instant,
+    resource_pair: u64,
     cave_wanted: bool,
     exiting: bool,
     fault: String,
@@ -470,6 +524,11 @@ impl<'a> Engine<'a> {
         };
         let mut en = Self {
             paths: p,
+            // Per-launch namespace, never derived from a login or cluster key.
+            resource_pair: std::hash::BuildHasher::hash_one(
+                &std::collections::hash_map::RandomState::new(),
+                r.id,
+            ),
             cave_wanted: r.caves,
             room: r,
             child: [None, None],
@@ -513,6 +572,23 @@ impl<'a> Engine<'a> {
         let read = File::open(&path)?;
         let mut cmd = p.game_command(self.room.engine, &self.state.version)?;
         resources::tune(&mut cmd, self.state.tuning);
+        let resource_requested = resources::native_resources(self.room, p.guest, &self.state.version)
+            && p.sj_dir.file_name().and_then(|n| n.to_str()) == Some(catalog::MEMORY_DIR);
+        if resource_requested {
+            // game_command verified both files and the exact executable.
+            let preload = std::env::join_paths([
+                p.sj_dir.join(SJ_LIBS[0]),
+                p.sj_dir.join(catalog::RESOURCE_FILE),
+            ])?;
+            cmd.env("LD_PRELOAD", preload).env("DST_RUST_NATIVE", "1");
+            if self.cave_wanted {
+                let side = if i == 0 { 'M' } else { 'C' };
+                cmd.env("DST_RUST_PEER", format!("{side}{:016x}", self.resource_pair));
+            }
+        }
+        if let Some(workers) = resources::physics_team(self.room, p.guest, self.state.cpus) {
+            cmd.env("STARVEJIT_DST_OPT_BULLET_THREADS", workers.to_string());
+        }
         if !p.guest && p.skip_mod_update {
             // The native preflight has already filled the shared UGC directory.
             cmd.arg("-skip_update_server_mods");
@@ -574,6 +650,7 @@ impl<'a> Engine<'a> {
             state: "starting".into(),
             pid,
             game_port: port,
+            resource_requested,
             engine: if self.room.engine == GameEngine::Stock {
                 LoadState::Stock
             } else {

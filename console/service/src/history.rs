@@ -154,11 +154,9 @@ impl Policy {
         Self {
             engine: r.engine,
             campfire_vm: r.uses_campfire(),
-            campfire_version: if r.uses_campfire() {
-                crate::catalog::ver(CAMPFIRE_VM_VERSION).expect("version of bundled VM")
-            } else {
-                [0; 3]
-            },
+            campfire_version: r.campfire_build().map_or([0; 3], |build| {
+                crate::catalog::ver(build.version()).expect("version of bundled VM")
+            }),
             tuning: crate::resources::profile(r, false),
             auto: enabled && r.auto_threads,
             fixed: enabled && !r.auto_threads && r.split_threads,
@@ -665,7 +663,19 @@ mod tests {
         assert_eq!(configuration(&r), conf);
         rec.policy = Policy::of(&r);
         assert!(prior != rec.policy);
+        assert!(rec.policy.label().contains(CAMPFIRE_BASE_VERSION));
+        let base = rec.policy;
+        r.campfire_preview = true;
+        assert_eq!(configuration(&r), conf);
+        rec.policy = Policy::of(&r);
+        assert!(rec.policy != base);
         assert!(rec.policy.label().contains(CAMPFIRE_VM_VERSION));
+        let mut memory = r.clone();
+        memory.campfire_memory = true;
+        assert_eq!(configuration(&memory), conf);
+        let memory_policy = Policy::of(&memory);
+        assert!(memory_policy != rec.policy);
+        assert!(memory_policy.label().contains(CAMPFIRE_MEMORY_VERSION));
         let mut old_record = serde_json::to_value(rec.policy).unwrap();
         old_record
             .as_object_mut()

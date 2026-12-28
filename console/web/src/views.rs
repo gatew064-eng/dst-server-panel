@@ -610,7 +610,10 @@ fn component_summary(s: &Page) -> String {
             return "等待分片确认".into();
         }
         return if s.room.uses_campfire() {
-            format!("{yes} / {total} 个分片已确认营火版 {CAMPFIRE_VM_VERSION} JIT")
+            format!(
+                "{yes} / {total} 个分片已确认营火版 {} JIT",
+                s.summary.package_for(&s.room).version
+            )
         } else {
             format!("{yes} / {total} 个分片已确认 JIT 开启")
         };
@@ -678,6 +681,11 @@ pub(super) fn same_overview(a: &Status, b: &Status) -> bool {
                 && a.state == b.state
                 && a.engine == b.engine
                 && a.campfire_loaded == b.campfire_loaded
+                && a.resource_requested == b.resource_requested
+                && a.resource_enabled == b.resource_enabled
+                && a.resource_saved_kib == b.resource_saved_kib
+                && a.resource_received == b.resource_received
+                && a.resource_archive_records == b.resource_archive_records
                 && a.season == b.season
                 && a.paused == b.paused
                 && a.players.len() == b.players.len()
@@ -824,7 +832,7 @@ fn overview(s: &Page) -> Markup {
             button.panel.engine-ribbon.vm-summary type="button" data-act="go" data-id="engine"{
                 span.engine-symbol{(icon("cpu"))}
                 span.vm-copy{
-                    strong{(r.engine_label()) @if r.engine==GameEngine::StarveJit{small{"v"(if r.uses_campfire(){CAMPFIRE_VM_VERSION}else{&s.summary.package.version})}}}
+                    strong{(r.engine_label()) @if r.engine==GameEngine::StarveJit{small{"v"(&s.summary.package_for(r).version)}}}
                     span.ribbon-detail{(component_summary(s)) @if r.engine==GameEngine::StarveJit&&!s.summary.lab{" · "(if live{st.tuning.label()}else{r.tuning.label()})}}
                 }
                 span.ribbon-action{(icon("right"))}

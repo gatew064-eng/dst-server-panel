@@ -135,9 +135,18 @@ impl Layout {
         }
         // Ubuntu upgrades can add this independent, inactive slot without
         // rewriting any existing room or the upstream version pointer.
-        if cfg!(target_os = "linux") && !self.root.join(crate::catalog::CAMPFIRE_DIR).exists() {
-            if let Err(err) = self.install_campfire() {
-                eprintln!("营火版运行库未安装 · {err}");
+        if cfg!(target_os = "linux") {
+            for build in [
+                CampfireBuild::Base,
+                CampfireBuild::Preview,
+                CampfireBuild::Memory,
+            ] {
+                let (dir, _) = crate::catalog::bundled(build);
+                if !self.root.join(dir).exists() {
+                    if let Err(err) = self.install_campfire(build) {
+                        eprintln!("营火版 {} 运行库未安装 · {err}", build.version());
+                    }
+                }
             }
         }
         if self.next_id()? == 1 {
@@ -186,7 +195,7 @@ impl Layout {
         self.available()?;
         validate_room(r)?;
         if r.engine == GameEngine::StarveJit {
-            let package = self.package_image(r.uses_campfire());
+            let package = self.package_image(r.campfire_build());
             if package.blocked(r.engine) {
                 return Err(package.issue.into());
             }

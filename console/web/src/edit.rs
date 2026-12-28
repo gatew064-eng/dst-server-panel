@@ -1093,8 +1093,11 @@ pub fn click(act: &str, id: &str) {
         "set-engine" => {
             state(|s| {
                 if s.locked()
-                    || !matches!(id, "stock" | "starvejit" | "campfire")
-                    || (s.summary.lab && id == "campfire")
+                    || !matches!(
+                        id,
+                        "stock" | "starvejit" | "campfire" | "campfire-preview" | "campfire-memory"
+                    )
+                    || (s.summary.lab && id.starts_with("campfire"))
                 {
                     return;
                 }
@@ -1103,8 +1106,16 @@ pub fn click(act: &str, id: &str) {
                 } else {
                     GameEngine::StarveJit
                 };
-                let enhanced = id == "campfire";
-                if s.room.engine != next || s.room.campfire_vm != enhanced {
+                let enhanced = id.starts_with("campfire");
+                let memory = id == "campfire-memory";
+                let preview = memory || id == "campfire-preview";
+                if s.room.engine != next
+                    || s.room.campfire_vm != enhanced
+                    || s.room.campfire_preview != preview
+                    || s.room.campfire_memory != memory
+                {
+                    s.room.campfire_preview = preview;
+                    s.room.campfire_memory = memory;
                     s.room.engine = next;
                     s.room.campfire_vm = enhanced;
                     s.dirty = s.creating || !s.summary.rooms.iter().any(|old| old == &s.room);
@@ -1289,10 +1300,23 @@ pub fn click(act: &str, id: &str) {
                 s.owner() && !s.dirty && !s.summary.lab && s.summary.active.is_empty()
             }) =>
         {
+            let Some(build) = state(|s| s.room.campfire_build()) else {
+                return;
+            };
             task(async move {
-                let package: Package =
-                    send("engine/repair-campfire", &Action::named("repair")).await?;
-                state(|s| s.summary.campfire = package);
+                let route = match build {
+                    CampfireBuild::Preview => "engine/repair-campfire-preview",
+                    CampfireBuild::Memory => "engine/repair-campfire-memory",
+                    CampfireBuild::Base => "engine/repair-campfire",
+                };
+                let package: Package = send(route, &Action::named("repair")).await?;
+                state(|s| {
+                    match build {
+                        CampfireBuild::Preview => s.summary.campfire_preview = package,
+                        CampfireBuild::Memory => s.summary.campfire_memory = package,
+                        CampfireBuild::Base => s.summary.campfire = package,
+                    }
+                });
                 Ok("已校验并恢复营火版运行库，上游版保持不变".into())
             })
         }

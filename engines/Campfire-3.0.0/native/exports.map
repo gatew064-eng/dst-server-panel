@@ -1,0 +1,4 @@
+{
+  global: malloc; free; realloc; reallocarray; malloc_usable_size; camp_resources_ready;
+  local: *;
+};

@@ -40,7 +40,10 @@
 
 营火版复用上表的原始 `libstarvejit_dst.so`。独立的 `libstarvejit.so` 由营火项目从 [StarveJIT 的固定提交](https://github.com/f1sherb0y/StarveJIT/tree/b238f7c615f1eea7d01355f233d0e7856ce90f18/vm) 修改并编译，加入 Rust 辅助函数，调整字段查询、方法 JIT、回收与内存分配。该变体由营火项目独立发布和维护。
 
-- 营火版 v2.3.0 虚拟机共 1,643,088 字节，SHA-256 为 `2aa93107393d7f0cc3121230289befff6e64d3dc45401ba698ed0e46a973f2ab`。
+- 低配优化版 v3.0.0 的 `libstarvejit.so` 共 1,766,552 字节，SHA-256 为 `5b431eaebd2ceb21e9520adf185caa98710724e588a90d42afd00afc83ddee8d`。对应的 `libcamp_resources.so` 共 36,272 字节，SHA-256 为 `a8ad2bcee0efbc71df040a6e3a5553839fca90cf454b5dce5af668c2135222fc`。[补丁与 Rust 源码](https://github.com/gatew064-eng/dst-server-panel/tree/v3.0.0/engines/Campfire-3.0.0)。
+- 资源库通过系统的 `liblz4.so.1` 动态调用 [LZ4](https://github.com/lz4/lz4)。发行包未包含该系统库。
+- 性能版 v2.6.7 的 `libstarvejit.so` 共 1,728,864 字节，SHA-256 为 `b2898bd2f0d4dbb4eeb347b60195817ee133dece15475ad0386b6c394a3453ea`。[补丁与 Rust 源码](https://github.com/gatew064-eng/dst-server-panel/tree/v3.0.0/engines/Campfire-2.6.7)。
+- 经典版 v2.3.0 虚拟机共 1,643,088 字节，SHA-256 为 `2aa93107393d7f0cc3121230289befff6e64d3dc45401ba698ed0e46a973f2ab`。
 - [源码补丁、Rust 实现和构建步骤](https://github.com/gatew064-eng/dst-server-panel/tree/v2.3.0/engines/Campfire-2.3.0) · [运行说明](docs/ENGINE.md)
 
 - [StarveJIT 授权与声明](licenses/StarveJIT.txt)
