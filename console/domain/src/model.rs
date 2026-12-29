@@ -96,6 +96,29 @@ pub struct Room {
     // Missing fields retain the previously selected engine.
     #[serde(default)]
     pub campfire_flow: bool,
+    // The local incremental-query preview is opt-in, even for Flow rooms.
+    #[serde(default)]
+    pub campfire_delta: bool,
+    // Main-loop preview is opt-in even for incremental-query rooms.
+    #[serde(default)]
+    pub campfire_cycle: bool,
+    // A room saved before the scheduler preview keeps its original build.
+    #[serde(default)]
+    pub campfire_pulse: bool,
+    // Older rooms must never silently opt into the range query preview.
+    #[serde(default)]
+    pub campfire_range: bool,
+    // Preserve the previous choice unless the room opted into the AI timer.
+    #[serde(default)]
+    pub campfire_timer: bool,
+    // Rooms saved before 3.1.11 keep the engine selected by their owner.
+    #[serde(default)]
+    pub campfire_nursery: bool,
+    #[serde(default)]
+    pub campfire_bridge: bool,
+    // Independent release choice. Previous room JSON has no such field.
+    #[serde(default)]
+    pub campfire_release320: bool,
     // Missing in pre-2.0 rooms. A panel upgrade must not change game policy.
     #[serde(flatten, with = "stored_tuning")]
     pub tuning: Tuning,
@@ -172,6 +195,62 @@ macro_rules! campfire_flow_version {
 }
 pub const CAMPFIRE_FLOW_VERSION: &str = crate::campfire_flow_version!();
 #[macro_export]
+macro_rules! campfire_delta_version {
+    () => {
+        "3.1.6"
+    };
+}
+pub const CAMPFIRE_DELTA_VERSION: &str = crate::campfire_delta_version!();
+#[macro_export]
+macro_rules! campfire_cycle_version {
+    () => {
+        "3.1.7"
+    };
+}
+pub const CAMPFIRE_CYCLE_VERSION: &str = crate::campfire_cycle_version!();
+#[macro_export]
+macro_rules! campfire_pulse_version {
+    () => {
+        "3.1.8"
+    };
+}
+pub const CAMPFIRE_PULSE_VERSION: &str = crate::campfire_pulse_version!();
+#[macro_export]
+macro_rules! campfire_range_version {
+    () => {
+        "3.1.9"
+    };
+}
+pub const CAMPFIRE_RANGE_VERSION: &str = crate::campfire_range_version!();
+#[macro_export]
+macro_rules! campfire_timer_version {
+    () => {
+        "3.1.10"
+    };
+}
+pub const CAMPFIRE_TIMER_VERSION: &str = crate::campfire_timer_version!();
+#[macro_export]
+macro_rules! campfire_nursery_version {
+    () => {
+        "3.1.11"
+    };
+}
+pub const CAMPFIRE_NURSERY_VERSION: &str = crate::campfire_nursery_version!();
+#[macro_export]
+macro_rules! campfire_bridge_version {
+    () => {
+        "3.1.12"
+    };
+}
+pub const CAMPFIRE_BRIDGE_VERSION: &str = crate::campfire_bridge_version!();
+#[macro_export]
+macro_rules! campfire_release320_version {
+    () => {
+        "3.2.0"
+    };
+}
+pub const CAMPFIRE_RELEASE320_VERSION: &str = crate::campfire_release320_version!();
+#[macro_export]
 macro_rules! campfire_base_version {
     () => {
         "2.3.0"
@@ -190,6 +269,14 @@ pub enum CampfireBuild {
     Motion,
     Hunt,
     Flow,
+    Delta,
+    Cycle,
+    Pulse,
+    Range,
+    Timer,
+    Nursery,
+    Bridge,
+    Release320,
 }
 impl CampfireBuild {
     pub fn version(self) -> &'static str {
@@ -203,6 +290,14 @@ impl CampfireBuild {
             Self::Motion => CAMPFIRE_MOTION_VERSION,
             Self::Hunt => CAMPFIRE_HUNT_VERSION,
             Self::Flow => CAMPFIRE_FLOW_VERSION,
+            Self::Delta => CAMPFIRE_DELTA_VERSION,
+            Self::Cycle => CAMPFIRE_CYCLE_VERSION,
+            Self::Pulse => CAMPFIRE_PULSE_VERSION,
+            Self::Range => CAMPFIRE_RANGE_VERSION,
+            Self::Timer => CAMPFIRE_TIMER_VERSION,
+            Self::Nursery => CAMPFIRE_NURSERY_VERSION,
+            Self::Bridge => CAMPFIRE_BRIDGE_VERSION,
+            Self::Release320 => CAMPFIRE_RELEASE320_VERSION,
         }
     }
 }
@@ -297,6 +392,8 @@ impl GameEngine {
 #[serde(default)]
 pub struct Package {
     pub installed: bool,
+    /// Dashboard only. The bundled archive will be verified before launch.
+    pub deferred: bool,
     pub version: String,
     pub build: String,
     pub issue: String,
@@ -305,7 +402,8 @@ pub struct Package {
 }
 impl Package {
     pub fn blocked(&self, engine: GameEngine) -> bool {
-        engine == GameEngine::StarveJit && (!self.installed || !self.issue.is_empty())
+        engine == GameEngine::StarveJit
+            && ((!self.installed && !self.deferred) || !self.issue.is_empty())
     }
 }
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -353,11 +451,32 @@ impl Room {
         self.engine == GameEngine::StarveJit && self.campfire_vm
     }
     pub fn campfire_build(&self) -> Option<CampfireBuild> {
+        if self.campfire_release320 {
+            return self.uses_campfire().then_some(CampfireBuild::Release320);
+        }
         self.uses_campfire()
             .then_some(if self.campfire_preview && self.campfire_memory {
                 if self.campfire_simulation && self.campfire_query && self.campfire_scene {
                     if self.campfire_motion && self.campfire_hunt && self.campfire_flow {
-                        CampfireBuild::Flow
+                        if self.campfire_delta && self.campfire_cycle && self.campfire_pulse && self.campfire_range {
+                            if self.campfire_timer && self.campfire_nursery && self.campfire_bridge {
+                                CampfireBuild::Bridge
+                            } else if self.campfire_timer && self.campfire_nursery {
+                                CampfireBuild::Nursery
+                            } else if self.campfire_timer {
+                                CampfireBuild::Timer
+                            } else {
+                                CampfireBuild::Range
+                            }
+                        } else if self.campfire_delta && self.campfire_cycle && self.campfire_pulse {
+                            CampfireBuild::Pulse
+                        } else if self.campfire_delta && self.campfire_cycle {
+                            CampfireBuild::Cycle
+                        } else if self.campfire_delta {
+                            CampfireBuild::Delta
+                        } else {
+                            CampfireBuild::Flow
+                        }
                     } else if self.campfire_motion && self.campfire_hunt {
                         CampfireBuild::Hunt
                     } else if self.campfire_motion {
@@ -389,6 +508,14 @@ impl Room {
                     | CampfireBuild::Motion
                     | CampfireBuild::Hunt
                     | CampfireBuild::Flow
+                    | CampfireBuild::Delta
+                    | CampfireBuild::Cycle
+                    | CampfireBuild::Pulse
+                    | CampfireBuild::Range
+                    | CampfireBuild::Timer
+                    | CampfireBuild::Nursery
+                    | CampfireBuild::Bridge
+                    | CampfireBuild::Release320
             )
         )
     }
@@ -462,6 +589,14 @@ impl Room {
             campfire_motion: false,
             campfire_hunt: false,
             campfire_flow: false,
+            campfire_delta: false,
+            campfire_cycle: false,
+            campfire_pulse: false,
+            campfire_range: false,
+            campfire_timer: false,
+            campfire_nursery: false,
+            campfire_bridge: false,
+            campfire_release320: false,
             tuning: Tuning::Standard,
             split_threads: false,
             auto_threads: false,
@@ -700,6 +835,22 @@ pub struct Summary {
     pub campfire_hunt: Package,
     #[serde(default)]
     pub campfire_flow: Package,
+    #[serde(default)]
+    pub campfire_delta: Package,
+    #[serde(default)]
+    pub campfire_cycle: Package,
+    #[serde(default)]
+    pub campfire_pulse: Package,
+    #[serde(default)]
+    pub campfire_range: Package,
+    #[serde(default)]
+    pub campfire_timer: Package,
+    #[serde(default)]
+    pub campfire_nursery: Package,
+    #[serde(default)]
+    pub campfire_bridge: Package,
+    #[serde(default)]
+    pub campfire_release320: Package,
     pub maintenance: Maintenance,
     pub account: String,
     pub role: String,
@@ -719,6 +870,14 @@ impl Summary {
             Some(CampfireBuild::Motion) => &self.campfire_motion,
             Some(CampfireBuild::Hunt) => &self.campfire_hunt,
             Some(CampfireBuild::Flow) => &self.campfire_flow,
+            Some(CampfireBuild::Delta) => &self.campfire_delta,
+            Some(CampfireBuild::Cycle) => &self.campfire_cycle,
+            Some(CampfireBuild::Pulse) => &self.campfire_pulse,
+            Some(CampfireBuild::Range) => &self.campfire_range,
+            Some(CampfireBuild::Timer) => &self.campfire_timer,
+            Some(CampfireBuild::Nursery) => &self.campfire_nursery,
+            Some(CampfireBuild::Bridge) => &self.campfire_bridge,
+            Some(CampfireBuild::Release320) => &self.campfire_release320,
             None => &self.package,
         }
     }

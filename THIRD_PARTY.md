@@ -4,6 +4,8 @@
 
 [HyperCore Server 公开说明](https://github.com/wangxu1428/DST-HyperSmooth-240FPS/releases/tag/server-v2.0.0-beta1)提供了候选预筛与空间查询的设计参考。相关代码在营火中独立实现，发行包未包含 HyperCore 二进制。[参考范围和验证记录](docs/HyperCore-query.md)。
 
+[营火 3.2.0](engines/Campfire-3.2.0/README.md) 及 3.1.6 至 3.1.12 历史预览均基于同一 [StarveJIT 固定提交](https://github.com/f1sherb0y/StarveJIT/tree/b238f7c615f1eea7d01355f233d0e7856ce90f18)。相关授权与 3.1.5 一致，保留原资源库。[3.2.0 完整补丁](engines/Campfire-3.2.0/engine.patch) · [运行库摘要](docs/Campfire-3.2.0-libraries.json)。参见[增量查询预览](docs/Campfire-3.1.6.md)、[主循环预览](docs/Campfire-3.1.7.md)、[AI 调度预览](docs/Campfire-3.1.8.md)、[范围查询预览](docs/Campfire-3.1.9.md)、[行为树与唤醒预览](docs/Campfire-3.1.10.md)、[临时内存与回收预览](docs/Campfire-3.1.11.md)和[行为树 JIT 与内存预览](docs/Campfire-3.1.12.md)。
+
 ## 云端管理入口
 
 - 云端 HTTPS 由 [tokio-rustls](https://github.com/rustls/tokio-rustls)、[rustls](https://github.com/rustls/rustls)、[ring](https://github.com/briansmith/ring) 和 [hyper](https://github.com/hyperium/hyper) 提供。操作系统的 OpenSSL 命令行用于安装期间的证书生成与检查。

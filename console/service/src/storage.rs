@@ -133,26 +133,14 @@ impl Layout {
                 eprintln!("引擎未安装 · {err}");
             }
         }
-        // Ubuntu upgrades can add this independent, inactive slot without
-        // rewriting any existing room or the upstream version pointer.
+        // Keep old installations as they are. Historical slots not used
+        // by any room should cost neither disk pages nor startup hashing.
         if cfg!(target_os = "linux") {
-            for build in [
-                CampfireBuild::Base,
-                CampfireBuild::Preview,
-                CampfireBuild::Memory,
-                CampfireBuild::Simulation,
-                CampfireBuild::Query,
-                CampfireBuild::Scene,
-                CampfireBuild::Motion,
-                CampfireBuild::Hunt,
-                CampfireBuild::Flow,
-            ] {
-                let (dir, _) = crate::catalog::bundled(build);
-                if !self.root.join(dir).exists() {
-                    if let Err(err) = self.install_campfire(build) {
-                        eprintln!("营火版 {} 运行库未安装 · {err}", build.version());
-                    }
-                }
+            if let Err(err) = self.prepare_campfire(CampfireBuild::Release320) {
+                eprintln!(
+                    "营火版 {} 运行库未安装 · {err}",
+                    CampfireBuild::Release320.version()
+                );
             }
         }
         if self.next_id()? == 1 {
@@ -201,8 +189,13 @@ impl Layout {
         self.available()?;
         validate_room(r)?;
         if r.engine == GameEngine::StarveJit {
-            let package = self.package_image(r.campfire_build());
-            if package.blocked(r.engine) {
+            let build = r.campfire_build();
+            if let Some(selected) = build {
+                self.prepare_campfire(selected)?;
+            }
+            // Never use the dashboard's on-demand status for a launch.
+            let package = self.package_image(build);
+            if !package.installed || !package.issue.is_empty() {
                 return Err(package.issue.into());
             }
         }

@@ -1,0 +1,17 @@
+{
+  "track": "local-preview",
+  "panelBase": "3.1.5",
+  "engine": "3.1.6",
+  "upstreamCommit": "b238f7c615f1eea7d01355f233d0e7856ce90f18",
+  "runtimeTested": false,
+  "3.1.5": {
+    "libstarvejit.so": "f1ea41a61075b88ba4e71486e85c0189b637211e2d8f5d00d4c9d213ff85f2a8",
+    "libstarvejit_dst.so": "1e7dfee151547e15f571141011eaf958ffac268857f4d436d644707a005cb9f5",
+    "libcamp_resources.so": "8fc8065fa07bfd521c8c34c089a61a01a9382bebc5912c27d1638c67e637d600"
+  },
+  "3.1.6": {
+    "libstarvejit.so": "a9b8363dbc63e5881e28ed05f4389c7db9ee68c7fad16770326c89399b42a50a",
+    "libstarvejit_dst.so": "65b5ff593a69ac9d4bb1c5ab7c81ed65b820a33bcc9c78427fa00c3d0d0aec6e",
+    "libcamp_resources.so": "8fc8065fa07bfd521c8c34c089a61a01a9382bebc5912c27d1638c67e637d600"
+  }
+}

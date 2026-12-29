@@ -10,14 +10,9 @@ struct Selection {
 }
 
 const IMAGE: [&[u8]; 2] = [
-    include_bytes!("../../../engines/StarveJIT-1.2.12/libstarvejit_dst.so"),
-    include_bytes!("../../../engines/StarveJIT-1.2.12/libstarvejit.so"),
+    include_bytes!(concat!(env!("OUT_DIR"), "/1.2.12-libstarvejit_dst.so.gz")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/1.2.12-libstarvejit.so.gz")),
 ];
-const BASE: &[u8] = include_bytes!(concat!(
-    "../../../engines/Campfire-",
-    camp_core::campfire_base_version!(),
-    "/libstarvejit.so"
-));
 macro_rules! paired_library {
     ($version:expr, $name:literal) => {
         include_bytes!(concat!("../../../engines/Campfire-", $version, "/", $name))
@@ -29,21 +24,70 @@ macro_rules! previous_library {
     };
 }
 
-// Return exactly the bytes whose size and digest the manifest allows.
-// Validate the entire pair before the first write. The buffers are
-// temporary and never retained while serving pages or running rooms.
+fn inflate(src: &[u8], limit: usize) -> Any<Vec<u8>> {
+    let mut decoder = flate2::bufread::GzDecoder::new(src);
+    let mut buf = Vec::with_capacity(limit + 1);
+    decoder.by_ref().take((limit + 1) as u64).read_to_end(&mut buf)?;
+    if buf.len() > limit || !decoder.get_ref().is_empty() {
+        return Err("内嵌运行库压缩数据异常".into());
+    }
+    Ok(buf)
+}
+
+// Archive instructions are generated at build time. No files on disk
+// or downloaded data can act as a dictionary. There is no patch chain.
+fn restore_archive(stream: &[u8], size: usize) -> Any<Vec<u8>> {
+    const BAD: &str = "内嵌历史运行库数据异常";
+    let (kind, mut ops) = stream.split_first().ok_or(BAD)?;
+    let (image, spec) = match *kind {
+        b'V' => (RELEASE320, catalog::RELEASE320_LIB),
+        b'L' => (RELEASE320_LOADER, catalog::RELEASE320_LOADER),
+        _ => return Err(BAD.into()),
+    };
+    let base = inflate(image, spec.0 as usize)?;
+    if base.len() as u64 != spec.0 || catalog::hash(&base) != spec.1 {
+        return Err(BAD.into());
+    }
+    let mut out = Vec::with_capacity(size);
+    while !ops.is_empty() {
+        let (word, rest) = ops.split_first_chunk::<4>().ok_or(BAD)?;
+        let action = u32::from_le_bytes(*word);
+        let n = (action & 0x7fff_ffff) as usize;
+        if n == 0 || n > size - out.len() {
+            return Err(BAD.into());
+        }
+        if action & 0x8000_0000 != 0 {
+            let (off, rest) = rest.split_first_chunk::<4>().ok_or(BAD)?;
+            let start = u32::from_le_bytes(*off) as usize;
+            out.extend_from_slice(base.get(start..).and_then(|b| b.get(..n)).ok_or(BAD)?);
+            ops = rest;
+        } else {
+            let (data, rest) = rest.split_at_checked(n).ok_or(BAD)?;
+            out.extend_from_slice(data);
+            ops = rest;
+        }
+    }
+    if out.len() != size {
+        return Err(BAD.into());
+    }
+    Ok(out)
+}
+
+// Validate the entire pair before the first write. Temporary buffers
+// are never retained while serving pages or running rooms.
 fn checked_image<'a>(src: &'a [u8], (size, digest): (u64, &str)) -> Any<Cow<'a, [u8]>> {
+    if !(1..=32 << 20).contains(&size) {
+        return Err("内嵌运行库大小无效".into());
+    }
     let bytes = if src.starts_with(b"\x1f\x8b") {
-        if !(1..=32 << 20).contains(&size) {
-            return Err("内嵌运行库大小无效".into());
-        }
-        let mut decoder = flate2::bufread::GzDecoder::new(src);
-        let mut buf = Vec::with_capacity(size as usize + 1);
-        decoder.by_ref().take(size + 1).read_to_end(&mut buf)?;
-        if !decoder.get_ref().is_empty() {
-            return Err("内嵌运行库压缩数据异常".into());
-        }
-        Cow::Owned(buf)
+        // 5-byte header and one literal length. Each 16+ byte match
+        // costs 8 bytes plus at most one new 4-byte literal length.
+        let buf = inflate(src, size as usize + 9)?;
+        Cow::Owned(if let Some(ops) = buf.strip_prefix(b"CFD1") {
+            restore_archive(ops, size as usize)?
+        } else {
+            buf
+        })
     } else {
         Cow::Borrowed(src)
     };
@@ -82,26 +126,59 @@ const HUNT_LOADER: &[u8] =
     previous_library!(camp_core::campfire_hunt_version!(), "libstarvejit_dst.so");
 const HUNT_RESOURCES: &[u8] =
     paired_library!(camp_core::campfire_hunt_version!(), "libcamp_resources.so");
-const FLOW: &[u8] = paired_library!(camp_core::campfire_flow_version!(), "libstarvejit.so");
+const FLOW: &[u8] = previous_library!(camp_core::campfire_flow_version!(), "libstarvejit.so");
 const FLOW_LOADER: &[u8] =
-    paired_library!(camp_core::campfire_flow_version!(), "libstarvejit_dst.so");
+    previous_library!(camp_core::campfire_flow_version!(), "libstarvejit_dst.so");
 const FLOW_RESOURCES: &[u8] =
     paired_library!(camp_core::campfire_flow_version!(), "libcamp_resources.so");
-const MEMORY: &[u8] = include_bytes!(concat!(
-    "../../../engines/Campfire-",
-    camp_core::campfire_memory_version!(),
-    "/libstarvejit.so"
-));
+const DELTA: &[u8] = previous_library!(camp_core::campfire_delta_version!(), "libstarvejit.so");
+const DELTA_LOADER: &[u8] =
+    previous_library!(camp_core::campfire_delta_version!(), "libstarvejit_dst.so");
+const DELTA_RESOURCES: &[u8] =
+    paired_library!(camp_core::campfire_delta_version!(), "libcamp_resources.so");
+const CYCLE: &[u8] = previous_library!(camp_core::campfire_cycle_version!(), "libstarvejit.so");
+const CYCLE_LOADER: &[u8] =
+    previous_library!(camp_core::campfire_cycle_version!(), "libstarvejit_dst.so");
+const CYCLE_RESOURCES: &[u8] =
+    paired_library!(camp_core::campfire_cycle_version!(), "libcamp_resources.so");
+const PULSE: &[u8] = previous_library!(camp_core::campfire_pulse_version!(), "libstarvejit.so");
+const PULSE_LOADER: &[u8] =
+    previous_library!(camp_core::campfire_pulse_version!(), "libstarvejit_dst.so");
+const PULSE_RESOURCES: &[u8] =
+    paired_library!(camp_core::campfire_pulse_version!(), "libcamp_resources.so");
+const RANGE: &[u8] = previous_library!(camp_core::campfire_range_version!(), "libstarvejit.so");
+const RANGE_LOADER: &[u8] =
+    previous_library!(camp_core::campfire_range_version!(), "libstarvejit_dst.so");
+const RANGE_RESOURCES: &[u8] =
+    paired_library!(camp_core::campfire_range_version!(), "libcamp_resources.so");
+const TIMER: &[u8] = previous_library!(camp_core::campfire_timer_version!(), "libstarvejit.so");
+const TIMER_LOADER: &[u8] =
+    previous_library!(camp_core::campfire_timer_version!(), "libstarvejit_dst.so");
+const TIMER_RESOURCES: &[u8] =
+    paired_library!(camp_core::campfire_timer_version!(), "libcamp_resources.so");
+const NURSERY: &[u8] = previous_library!(camp_core::campfire_nursery_version!(), "libstarvejit.so");
+const NURSERY_LOADER: &[u8] =
+    previous_library!(camp_core::campfire_nursery_version!(), "libstarvejit_dst.so");
+const NURSERY_RESOURCES: &[u8] =
+    paired_library!(camp_core::campfire_nursery_version!(), "libcamp_resources.so");
+const BRIDGE: &[u8] = previous_library!(camp_core::campfire_bridge_version!(), "libstarvejit.so");
+const BRIDGE_LOADER: &[u8] =
+    previous_library!(camp_core::campfire_bridge_version!(), "libstarvejit_dst.so");
+const BRIDGE_RESOURCES: &[u8] =
+    paired_library!(camp_core::campfire_bridge_version!(), "libcamp_resources.so");
+const RELEASE320: &[u8] = previous_library!(camp_core::campfire_release320_version!(), "libstarvejit.so");
+const RELEASE320_LOADER: &[u8] =
+    previous_library!(camp_core::campfire_release320_version!(), "libstarvejit_dst.so");
+const RELEASE320_RESOURCES: &[u8] =
+    paired_library!(camp_core::campfire_release320_version!(), "libcamp_resources.so");
+const BASE: &[u8] = previous_library!(camp_core::campfire_base_version!(), "libstarvejit.so");
+const MEMORY: &[u8] = previous_library!(camp_core::campfire_memory_version!(), "libstarvejit.so");
 const RESOURCES: &[u8] = include_bytes!(concat!(
     "../../../engines/Campfire-",
     camp_core::campfire_memory_version!(),
     "/libcamp_resources.so"
 ));
-const CAMPFIRE: &[u8] = include_bytes!(concat!(
-    "../../../engines/Campfire-",
-    camp_core::campfire_vm_version!(),
-    "/libstarvejit.so"
-));
+const CAMPFIRE: &[u8] = previous_library!(camp_core::campfire_vm_version!(), "libstarvejit.so");
 impl Layout {
     fn selection(&self) -> Result<Selection, String> {
         let path = self.root.join("engine-selection.json");
@@ -173,6 +250,21 @@ impl Layout {
         self.write_pair(self.slot(""), IMAGE, catalog::LIBS)?;
         self.select_engine(String::new())
     }
+    // Only a missing slot is eligible. Never silently replace a damaged
+    // or partially installed slot. Repair requires the owner's action.
+    fn missing_slot(&self, build: CampfireBuild) -> bool {
+        let dir = self.root.join(catalog::bundled(build).0);
+        matches!(
+            fs::symlink_metadata(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        )
+    }
+    pub(crate) fn prepare_campfire(&self, build: CampfireBuild) -> Any<()> {
+        if cfg!(target_os = "linux") && self.missing_slot(build) {
+            self.install_campfire(build)?;
+        }
+        Ok(())
+    }
     pub(crate) fn install_campfire(&self, build: CampfireBuild) -> Any<()> {
         if !cfg!(target_os = "linux") {
             return Err("营火版仅支持原生 Linux x86-64 专服".into());
@@ -190,6 +282,14 @@ impl Layout {
             CampfireBuild::Motion => (MOTION, MOTION_LOADER, catalog::MOTION_LOADER),
             CampfireBuild::Hunt => (HUNT, HUNT_LOADER, catalog::HUNT_LOADER),
             CampfireBuild::Flow => (FLOW, FLOW_LOADER, catalog::FLOW_LOADER),
+            CampfireBuild::Delta => (DELTA, DELTA_LOADER, catalog::DELTA_LOADER),
+            CampfireBuild::Cycle => (CYCLE, CYCLE_LOADER, catalog::CYCLE_LOADER),
+            CampfireBuild::Pulse => (PULSE, PULSE_LOADER, catalog::PULSE_LOADER),
+            CampfireBuild::Range => (RANGE, RANGE_LOADER, catalog::RANGE_LOADER),
+            CampfireBuild::Timer => (TIMER, TIMER_LOADER, catalog::TIMER_LOADER),
+            CampfireBuild::Nursery => (NURSERY, NURSERY_LOADER, catalog::NURSERY_LOADER),
+            CampfireBuild::Bridge => (BRIDGE, BRIDGE_LOADER, catalog::BRIDGE_LOADER),
+            CampfireBuild::Release320 => (RELEASE320, RELEASE320_LOADER, catalog::RELEASE320_LOADER),
         };
         self.write_pair(self.root.join(dir), [loader, image], [signature, lib])
     }
@@ -201,7 +301,23 @@ impl Layout {
         let vm = checked_image(images[1], libs[1])?;
         let images = [loader.as_ref(), vm.as_ref()];
         if let Some(expected) = catalog::resource_lib(&dir) {
-            let data = if dir.ends_with(catalog::FLOW_DIR) {
+            let data = if dir.ends_with(catalog::RELEASE320_DIR) {
+                RELEASE320_RESOURCES
+            } else if dir.ends_with(catalog::BRIDGE_DIR) {
+                BRIDGE_RESOURCES
+            } else if dir.ends_with(catalog::NURSERY_DIR) {
+                NURSERY_RESOURCES
+            } else if dir.ends_with(catalog::TIMER_DIR) {
+                TIMER_RESOURCES
+            } else if dir.ends_with(catalog::RANGE_DIR) {
+                RANGE_RESOURCES
+            } else if dir.ends_with(catalog::PULSE_DIR) {
+                PULSE_RESOURCES
+            } else if dir.ends_with(catalog::CYCLE_DIR) {
+                CYCLE_RESOURCES
+            } else if dir.ends_with(catalog::DELTA_DIR) {
+                DELTA_RESOURCES
+            } else if dir.ends_with(catalog::FLOW_DIR) {
                 FLOW_RESOURCES
             } else if dir.ends_with(catalog::HUNT_DIR) {
                 HUNT_RESOURCES
@@ -236,29 +352,39 @@ impl Layout {
         self.package_image(None)
     }
     pub(crate) fn package_image(&self, build: Option<CampfireBuild>) -> Package {
-        self.check_image(build, &mut None)
+        self.check_image(build, &mut None, false)
     }
-    pub(crate) fn packages(&self) -> [Package; 10] {
+    pub(crate) fn packages(&self) -> [Package; 18] {
         // One snapshot per UI request. Never carry the executable digest
         // across requests or into the launch check of either world.
         let mut game = None;
         [
-            self.check_image(None, &mut game),
-            self.check_image(Some(CampfireBuild::Base), &mut game),
-            self.check_image(Some(CampfireBuild::Preview), &mut game),
-            self.check_image(Some(CampfireBuild::Memory), &mut game),
-            self.check_image(Some(CampfireBuild::Simulation), &mut game),
-            self.check_image(Some(CampfireBuild::Query), &mut game),
-            self.check_image(Some(CampfireBuild::Scene), &mut game),
-            self.check_image(Some(CampfireBuild::Motion), &mut game),
-            self.check_image(Some(CampfireBuild::Hunt), &mut game),
-            self.check_image(Some(CampfireBuild::Flow), &mut game),
+            None,
+            Some(CampfireBuild::Base),
+            Some(CampfireBuild::Preview),
+            Some(CampfireBuild::Memory),
+            Some(CampfireBuild::Simulation),
+            Some(CampfireBuild::Query),
+            Some(CampfireBuild::Scene),
+            Some(CampfireBuild::Motion),
+            Some(CampfireBuild::Hunt),
+            Some(CampfireBuild::Flow),
+            Some(CampfireBuild::Delta),
+            Some(CampfireBuild::Cycle),
+            Some(CampfireBuild::Pulse),
+            Some(CampfireBuild::Range),
+            Some(CampfireBuild::Timer),
+            Some(CampfireBuild::Nursery),
+            Some(CampfireBuild::Bridge),
+            Some(CampfireBuild::Release320),
         ]
+        .map(|choice| self.check_image(choice, &mut game, true))
     }
     fn check_image(
         &self,
         build: Option<CampfireBuild>,
         _game: &mut Option<(u64, String)>,
+        summary_only: bool,
     ) -> Package {
         let campfire = build.is_some();
         let version = build.map_or(SJ_VERSION, CampfireBuild::version);
@@ -299,11 +425,22 @@ impl Layout {
         };
         #[cfg(not(unix))]
         let _ = manifest;
-        if let Err(e) = catalog::verify(&dir) {
-            out.issue = e;
-            return out;
+        if summary_only
+            && build.is_some_and(|b| b != CampfireBuild::Release320 && self.missing_slot(b))
+        {
+            out.deferred = true;
+        } else {
+            let verification = if summary_only && campfire {
+                catalog::verify_summary(&dir)
+            } else {
+                catalog::verify(&dir)
+            };
+            if let Err(e) = verification {
+                out.issue = e;
+                return out;
+            }
+            out.installed = true;
         }
-        out.installed = true;
         #[cfg(unix)]
         {
             if let Err(e) = catalog::loader_path(&dir) {
@@ -325,6 +462,37 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn archives_are_lazy_but_launch_still_checks_every_file() {
+        let root = std::env::temp_dir().join(format!("camp-archive-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let layout = Layout {
+            root: root.clone(),
+            game: root.join("no-game"),
+            vm: Default::default(),
+            bin: Default::default(),
+            jobs: Default::default(),
+        };
+        let old = CampfireBuild::Bridge;
+        let dir = root.join(catalog::bundled(old).0);
+        let before = layout.check_image(Some(old), &mut None, true);
+        assert!(before.deferred && !before.installed && !dir.exists());
+        assert!(!layout.package_image(Some(old)).installed);
+        layout.prepare_campfire(old).unwrap();
+        let summary = layout.check_image(Some(old), &mut None, true);
+        assert!(summary.installed && !summary.deferred);
+        assert!(layout.package_image(Some(old)).installed);
+        let file = dir.join(SJ_LIBS[1]);
+        let mut bytes = fs::read(&file).unwrap();
+        bytes[0] ^= 1;
+        storage::store(&file, &bytes).unwrap();
+        layout.prepare_campfire(old).unwrap();
+        assert!(!layout.check_image(Some(old), &mut None, true).installed);
+        assert!(!layout.package_image(Some(old)).installed);
+        assert!(!root.join(catalog::RELEASE320_DIR).exists());
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn independent_vm_preserves_old_room_format_and_build_list() {
         let legacy = r#"{"id":8,"engine":"starvejit","tuning":"compact","balance_cpu":true}"#;
@@ -344,14 +512,13 @@ mod tests {
         assert_eq!(camp.games, upstream.games);
         assert_eq!(camp.libs[0], upstream.libs[0]);
         assert_ne!(camp.libs[1], upstream.libs[1]);
-        assert_eq!(
-            camp.libs[1],
-            (CAMPFIRE.len() as u64, catalog::hash(CAMPFIRE))
-        );
+        let (size, hash) = &camp.libs[1];
+        assert!(matches!(checked_image(CAMPFIRE, (*size, hash)).unwrap(), Cow::Owned(_)));
         assert_eq!(copy.campfire_build(), Some(CampfireBuild::Base));
         let base = catalog::manifest(std::path::Path::new(catalog::BASE_DIR)).unwrap();
         assert_eq!(base.games, upstream.games);
-        assert_eq!(base.libs[1], (BASE.len() as u64, catalog::hash(BASE)));
+        let (size, hash) = &base.libs[1];
+        assert!(matches!(checked_image(BASE, (*size, hash)).unwrap(), Cow::Owned(_)));
         assert_ne!(camp.libs[1], base.libs[1]);
         let legacy: Room =
             serde_json::from_str(r#"{"id":9,"engine":"starvejit","campfire_vm":true}"#).unwrap();
@@ -381,8 +548,7 @@ mod tests {
         );
         let (dir, lib) = catalog::bundled(CampfireBuild::Memory);
         assert_eq!(dir, format!("campfire-{CAMPFIRE_MEMORY_VERSION}"));
-        assert_eq!(lib.0, MEMORY.len() as u64);
-        assert_eq!(lib.1, catalog::hash(MEMORY));
+        assert!(matches!(checked_image(MEMORY, lib).unwrap(), Cow::Owned(_)));
         assert_eq!(catalog::RESOURCE_LIB.0, RESOURCES.len() as u64);
         assert_eq!(catalog::RESOURCE_LIB.1, catalog::hash(RESOURCES));
         let manifest = catalog::manifest(std::path::Path::new(dir)).unwrap();
@@ -518,11 +684,208 @@ mod tests {
         assert_eq!(flow.games, upstream.games);
         assert_ne!(flow.libs[0], hunt.libs[0]);
         for (i, data) in [FLOW_LOADER, FLOW].into_iter().enumerate() {
-            assert_eq!(flow.libs[i], (data.len() as u64, catalog::hash(data)));
+            let (size, hash) = &flow.libs[i];
+            let raw = checked_image(data, (*size, hash)).unwrap();
+            assert!(matches!(raw, Cow::Owned(_)));
+            assert!(raw.starts_with(b"\x7fELF"));
         }
         assert_eq!(FLOW_RESOURCES, HUNT_RESOURCES);
         assert_eq!(catalog::resource_lib(path), Some(catalog::SIMULATION_RESOURCE));
         assert!(checked_image(HUNT, catalog::FLOW_LIB).is_err());
+        r.campfire_delta = true;
+        let mut saved = serde_json::to_value(&r).unwrap();
+        let restored: Room = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(restored.campfire_build(), Some(CampfireBuild::Delta));
+        assert!(restored.supports_resource_sharing());
+        summary.campfire_delta.version = CAMPFIRE_DELTA_VERSION.into();
+        assert_eq!(summary.package_for(&restored).version, "3.1.6");
+        saved.as_object_mut().unwrap().remove("campfire_delta");
+        let old: Room = serde_json::from_value(saved).unwrap();
+        assert_eq!(old.campfire_build(), Some(CampfireBuild::Flow));
+        let path = std::path::Path::new(catalog::DELTA_DIR);
+        let delta = catalog::manifest(path).unwrap();
+        assert_eq!(delta.games, upstream.games);
+        assert_ne!(delta.libs[0], flow.libs[0]);
+        for (i, data) in [DELTA_LOADER, DELTA].into_iter().enumerate() {
+            let (size, hash) = &delta.libs[i];
+            let raw = checked_image(data, (*size, hash)).unwrap();
+            assert!(matches!(raw, Cow::Owned(_)));
+            assert!(raw.starts_with(b"\x7fELF"));
+        }
+        assert_eq!(DELTA_RESOURCES, FLOW_RESOURCES);
+        assert_eq!(catalog::resource_lib(path), Some(catalog::SIMULATION_RESOURCE));
+        assert!(checked_image(FLOW, catalog::DELTA_LIB).is_err());
+        r.campfire_cycle = true;
+        let mut saved = serde_json::to_value(&r).unwrap();
+        let restored: Room = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(restored.campfire_build(), Some(CampfireBuild::Cycle));
+        assert!(restored.supports_resource_sharing());
+        summary.campfire_cycle.version = CAMPFIRE_CYCLE_VERSION.into();
+        assert_eq!(summary.package_for(&restored).version, "3.1.7");
+        saved.as_object_mut().unwrap().remove("campfire_cycle");
+        let old: Room = serde_json::from_value(saved).unwrap();
+        assert_eq!(old.campfire_build(), Some(CampfireBuild::Delta));
+        let path = std::path::Path::new(catalog::CYCLE_DIR);
+        let cycle = catalog::manifest(path).unwrap();
+        assert_eq!(cycle.games, upstream.games);
+        assert_ne!(cycle.libs[0], delta.libs[0]);
+        for (i, data) in [CYCLE_LOADER, CYCLE].into_iter().enumerate() {
+            let (size, hash) = &cycle.libs[i];
+            let raw = checked_image(data, (*size, hash)).unwrap();
+            assert!(matches!(raw, Cow::Owned(_)));
+            assert!(raw.starts_with(b"\x7fELF"));
+        }
+        assert_eq!(CYCLE_RESOURCES, DELTA_RESOURCES);
+        assert_eq!(catalog::resource_lib(path), Some(catalog::SIMULATION_RESOURCE));
+        assert!(checked_image(DELTA, catalog::CYCLE_LIB).is_err());
+        r.campfire_pulse = true;
+        let mut saved = serde_json::to_value(&r).unwrap();
+        let restored: Room = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(restored.campfire_build(), Some(CampfireBuild::Pulse));
+        assert!(restored.supports_resource_sharing());
+        summary.campfire_pulse.version = CAMPFIRE_PULSE_VERSION.into();
+        assert_eq!(summary.package_for(&restored).version, "3.1.8");
+        saved.as_object_mut().unwrap().remove("campfire_pulse");
+        let old: Room = serde_json::from_value(saved).unwrap();
+        assert_eq!(old.campfire_build(), Some(CampfireBuild::Cycle));
+        let path = std::path::Path::new(catalog::PULSE_DIR);
+        let pulse = catalog::manifest(path).unwrap();
+        assert_eq!(pulse.games, upstream.games);
+        assert_ne!(pulse.libs[0], cycle.libs[0]);
+        for (i, data) in [PULSE_LOADER, PULSE].into_iter().enumerate() {
+            let (size, hash) = &pulse.libs[i];
+            let raw = checked_image(data, (*size, hash)).unwrap();
+            assert!(matches!(raw, Cow::Owned(_)));
+            assert!(raw.starts_with(b"\x7fELF"));
+        }
+        assert_eq!(PULSE_RESOURCES, CYCLE_RESOURCES);
+        assert_eq!(catalog::resource_lib(path), Some(catalog::SIMULATION_RESOURCE));
+        assert!(checked_image(CYCLE, catalog::PULSE_LIB).is_err());
+        r.campfire_range = true;
+        let mut saved = serde_json::to_value(&r).unwrap();
+        let restored: Room = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(restored.campfire_build(), Some(CampfireBuild::Range));
+        assert!(restored.supports_resource_sharing());
+        summary.campfire_range.version = CAMPFIRE_RANGE_VERSION.into();
+        assert_eq!(summary.package_for(&restored).version, "3.1.9");
+        saved.as_object_mut().unwrap().remove("campfire_range");
+        let old: Room = serde_json::from_value(saved).unwrap();
+        assert_eq!(old.campfire_build(), Some(CampfireBuild::Pulse));
+        let path = std::path::Path::new(catalog::RANGE_DIR);
+        let range = catalog::manifest(path).unwrap();
+        assert_eq!(range.games, upstream.games);
+        assert_ne!(range.libs[0], pulse.libs[0]);
+        for (i, data) in [RANGE_LOADER, RANGE].into_iter().enumerate() {
+            let (size, hash) = &range.libs[i];
+            let raw = checked_image(data, (*size, hash)).unwrap();
+            assert!(matches!(raw, Cow::Owned(_)));
+            assert!(raw.starts_with(b"\x7fELF"));
+        }
+        assert_eq!(RANGE_RESOURCES, PULSE_RESOURCES);
+        assert_eq!(catalog::resource_lib(path), Some(catalog::SIMULATION_RESOURCE));
+        assert_eq!(range.libs[1], pulse.libs[1]);
+        assert!(checked_image(PULSE_LOADER, catalog::RANGE_LOADER).is_err());
+        r.campfire_timer = true;
+        let mut saved = serde_json::to_value(&r).unwrap();
+        let restored: Room = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(restored.campfire_build(), Some(CampfireBuild::Timer));
+        assert!(restored.supports_resource_sharing());
+        summary.campfire_timer.version = CAMPFIRE_TIMER_VERSION.into();
+        assert_eq!(summary.package_for(&restored).version, "3.1.10");
+        saved.as_object_mut().unwrap().remove("campfire_timer");
+        let old: Room = serde_json::from_value(saved).unwrap();
+        assert_eq!(old.campfire_build(), Some(CampfireBuild::Range));
+        let path = std::path::Path::new(catalog::TIMER_DIR);
+        let timer = catalog::manifest(path).unwrap();
+        assert_eq!(timer.games, upstream.games);
+        assert_eq!(timer.libs[0], range.libs[0]);
+        for (i, data) in [TIMER_LOADER, TIMER].into_iter().enumerate() {
+            let (size, hash) = &timer.libs[i];
+            let raw = checked_image(data, (*size, hash)).unwrap();
+            assert!(matches!(raw, Cow::Owned(_)));
+            assert!(raw.starts_with(b"\x7fELF"));
+        }
+        assert_eq!(TIMER_RESOURCES, RANGE_RESOURCES);
+        assert_eq!(catalog::resource_lib(path), Some(catalog::SIMULATION_RESOURCE));
+        assert_ne!(timer.libs[1], range.libs[1]);
+        assert!(checked_image(RANGE, catalog::TIMER_LIB).is_err());
+        r.campfire_nursery = true;
+        let mut saved = serde_json::to_value(&r).unwrap();
+        let restored: Room = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(restored.campfire_build(), Some(CampfireBuild::Nursery));
+        assert!(restored.supports_resource_sharing());
+        summary.campfire_nursery.version = CAMPFIRE_NURSERY_VERSION.into();
+        assert_eq!(summary.package_for(&restored).version, "3.1.11");
+        saved.as_object_mut().unwrap().remove("campfire_nursery");
+        let old: Room = serde_json::from_value(saved).unwrap();
+        assert_eq!(old.campfire_build(), Some(CampfireBuild::Timer));
+        let path = std::path::Path::new(catalog::NURSERY_DIR);
+        let nursery = catalog::manifest(path).unwrap();
+        assert_eq!(nursery.games, upstream.games);
+        assert_ne!(nursery.libs[0], timer.libs[0]);
+        for (i, data) in [NURSERY_LOADER, NURSERY].into_iter().enumerate() {
+            let (size, hash) = &nursery.libs[i];
+            let raw = checked_image(data, (*size, hash)).unwrap();
+            assert!(matches!(raw, Cow::Owned(_)));
+            assert!(raw.starts_with(b"\x7fELF"));
+        }
+        assert_eq!(NURSERY_RESOURCES, TIMER_RESOURCES);
+        assert_eq!(catalog::resource_lib(path), Some(catalog::SIMULATION_RESOURCE));
+        assert_ne!(nursery.libs[1], timer.libs[1]);
+        assert!(checked_image(TIMER, catalog::NURSERY_LIB).is_err());
+        r.campfire_bridge = true;
+        let mut saved = serde_json::to_value(&r).unwrap();
+        let restored: Room = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(restored.campfire_build(), Some(CampfireBuild::Bridge));
+        assert!(restored.supports_resource_sharing());
+        summary.campfire_bridge.version = CAMPFIRE_BRIDGE_VERSION.into();
+        assert_eq!(summary.package_for(&restored).version, "3.1.12");
+        saved.as_object_mut().unwrap().remove("campfire_bridge");
+        let old: Room = serde_json::from_value(saved).unwrap();
+        assert_eq!(old.campfire_build(), Some(CampfireBuild::Nursery));
+        let path = std::path::Path::new(catalog::BRIDGE_DIR);
+        let bridge = catalog::manifest(path).unwrap();
+        assert_eq!(bridge.games, upstream.games);
+        assert_eq!(bridge.libs[0], nursery.libs[0]);
+        for (i, data) in [BRIDGE_LOADER, BRIDGE].into_iter().enumerate() {
+            let (size, hash) = &bridge.libs[i];
+            let raw = checked_image(data, (*size, hash)).unwrap();
+            assert!(matches!(raw, Cow::Owned(_)));
+            assert!(raw.starts_with(b"\x7fELF"));
+        }
+        assert_eq!(BRIDGE_RESOURCES, NURSERY_RESOURCES);
+        assert_eq!(catalog::resource_lib(path), Some(catalog::SIMULATION_RESOURCE));
+        assert_ne!(bridge.libs[1], nursery.libs[1]);
+        assert!(checked_image(NURSERY, catalog::BRIDGE_LIB).is_err());
+        r.campfire_release320 = true;
+        let mut saved = serde_json::to_value(&r).unwrap();
+        let restored: Room = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(restored.campfire_build(), Some(CampfireBuild::Release320));
+        assert!(restored.supports_resource_sharing());
+        summary.campfire_release320.version = CAMPFIRE_RELEASE320_VERSION.into();
+        assert_eq!(summary.package_for(&restored).version, "3.2.0");
+        saved.as_object_mut().unwrap().remove("campfire_release320");
+        let old: Room = serde_json::from_value(saved).unwrap();
+        assert_eq!(old.campfire_build(), Some(CampfireBuild::Bridge));
+        let path = std::path::Path::new(catalog::RELEASE320_DIR);
+        let release320 = catalog::manifest(path).unwrap();
+        assert_eq!(release320.games, upstream.games);
+        assert_eq!(release320.libs[0], bridge.libs[0]);
+        for (i, data) in [RELEASE320_LOADER, RELEASE320].into_iter().enumerate() {
+            let (size, hash) = &release320.libs[i];
+            let raw = checked_image(data, (*size, hash)).unwrap();
+            assert!(matches!(raw, Cow::Owned(_)));
+            assert!(raw.starts_with(b"\x7fELF"));
+        }
+        assert_eq!(RELEASE320_RESOURCES, BRIDGE_RESOURCES);
+        assert_eq!(catalog::resource_lib(path), Some(catalog::SIMULATION_RESOURCE));
+        assert_ne!(release320.libs[1], bridge.libs[1]);
+        assert!(checked_image(BRIDGE, catalog::RELEASE320_LIB).is_err());
+        r.campfire_release320 = false;
+        for (data, spec) in IMAGE.into_iter().zip(catalog::LIBS) {
+            let lib = checked_image(data, spec).unwrap();
+            assert!(lib.starts_with(b"\x7fELF"));
+        }
         r.campfire_simulation = false;
         assert_eq!(r.campfire_build(), Some(CampfireBuild::Memory));
         r.engine = GameEngine::Stock;

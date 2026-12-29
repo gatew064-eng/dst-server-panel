@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>饥荒联机版专用服务器管理面板</strong><br>
-  v3.1.5　·　Ubuntu 一行部署　·　电脑和手机都能管理地面、洞穴、模组与存档。
+  v3.2.0　·　Ubuntu 一行部署　·　用电脑和手机管理地面、洞穴、模组与存档
 </p>
 
 <p align="center">
@@ -14,7 +14,9 @@
   <a href="https://github.com/gatew064-eng/dst-server-panel/releases/latest">下载正式版</a>
 </p>
 
-**已有房间可以直接更新面板，继续用原来的引擎。** v3.1.5 加入六个可单独选择的营火 3.1 引擎预览版。想在双核主机上试用，先看[同一存档的整服对照](docs/Campfire-3.1.5-comparison.md)和[升级与回退步骤](docs/UPDATES.md)。
+**[营火 v3.2.0 正式版](https://github.com/gatew064-eng/dst-server-panel/releases/tag/v3.2.0)**　地面和洞穴共用一套设置。新版改进生物行为树、空间查询与 Lua 私有表的存储，历史引擎按需安装。
+
+> **已有房间升级后沿用原引擎。** 想试用新版，先备份、停服，在「StarveJIT 引擎」选择「营火版 · 正式版 3.2.0」，保存并启动。[升级与回退](docs/UPDATES.md)　·　[本次实测](docs/Campfire-3.2.0-comparison.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/world-night-25.webp">
@@ -27,20 +29,18 @@
 
 ## 2 核 4G，地面和洞穴一起开
 
-已有稳定房间可以沿用原引擎。想比较新版本，建议先备份，在副本的「StarveJIT 引擎」中选择 **营火版 · 实体更新预览 3.1.3**。本轮短测中，它的整服 CPU 和两个游戏进程合计 PSS 最低。**常规更新预览 3.1.5** 改进了普通空间查询、实体变换和 Lua 回调，在单独的密集索敌阶段 CPU 最低。
+在相同的地面、洞穴存档副本和五个模组下，3.2.0 整段 CPU 相比 3.1.5 下降 **3.57%**，集中查询阶段下降 **8.78%**。常规阶段结束时两版内存几乎相同，集中查询结束时新版多用 3.42 MiB。
 
-| 同轮离线短测 | 地面主线程 | 洞穴主线程 | 整服 CPU | 密集索敌段 CPU | 结束时合计 PSS |
+| 同轮离线短测 | 地面主线程 | 洞穴主线程 | 整服 CPU | 集中查询段 CPU | 结束时合计 PSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| StarveJIT 1.2.12 参数对齐 | 5.12% | 4.62% | 10.36% | 14.46% | 2,329.02 MiB |
-| 营火 3.1.3 | 4.99% | 4.58% | **10.18%** | 12.31% | **1,232.18 MiB** |
-| 营火 3.1.4 R1 | 5.27% | 5.64% | 11.55% | 12.17% | 1,237.75 MiB |
-| 营火 3.1.5 | 5.19% | 4.91% | 10.75% | **11.58%** | 1,237.11 MiB |
+| 营火 3.1.5 | 5.74% | 5.43% | 11.89% | 12.91% | 1,234.79 MiB |
+| 营火 3.2.0 | 5.41% | 5.26% | 11.46% | 11.77% | 1,238.21 MiB |
 
-本地 Ubuntu 虚拟机，2 vCPU、4 GiB，专服 768999，地面和洞穴各加载 5 个模组、额外唤醒 80 个实体。**零玩家，每版一次**，全段约 46 秒，另测约 4 秒密集索敌。100% 代表一个逻辑核。整服 CPU 已含两条主线程。PSS 按共享比例计入内存，未包含系统和面板。与同参数上游相比，3.1.5 整服 CPU 高 3.77%，PSS 少 1,091.91 MiB。低频云服务器四人连续两个完整四季的表现尚未验证。
+常规阶段地面 ≥50 ms 的回调间隔从 10 次增加到 56 次，洞穴从 88 次降至 44 次。建议先在存档副本观察自己的模组组合。**这轮共用一份初始存档，实际在线 0 人。** 本地 Ubuntu 虚拟机分配 2 vCPU、4 GiB，专服 768999，地面与洞穴各加 80 只活跃兔子，每版一次约 46 秒。100% 表示一个逻辑核。PSS 按共享页分摊，未包含系统和面板。低频云主机四人连续两个完整四季的表现尚未验证。
 
 **预设和引擎可以分开选。** 套用「2 核 4G 预设」可同时启用双核均衡和多模组省内存，双世界按负载自动分配主线程。省内存模式在符合条件时可跨世界共享只读资源。保存并启动后，分别核对地面和洞穴的加载回执与共享状态。
 
-[完整测量与原始数据](docs/Campfire-3.1.5-comparison.md) · [引擎选择与限制](docs/ENGINE.md) · [StarveJIT 改造记录](docs/StarveJIT-progress.md) · [HyperCore 参考范围](docs/HyperCore-query.md) · [玩家客户端怎么选](docs/Campfire-client.md)
+[完整测量与原始数据](docs/Campfire-3.2.0-comparison.md) · [引擎选择与限制](docs/ENGINE.md) · [StarveJIT 改造记录](docs/StarveJIT-progress.md) · [HyperCore 参考范围](docs/HyperCore-query.md) · [玩家客户端怎么选](docs/Campfire-client.md)
 
 ## 按游戏里的图标设置世界
 
@@ -55,7 +55,7 @@
 
 图标来自本机已安装的饥荒联机版专服。面板根据游戏配置键、图集和纹理名匹配，只有已登录的管理界面能向服务请求。没有安装专服或缺少原图时，仍可用文字调档。
 
-**已有房间**　从 v3.0.0 或 v2.5.1 升级会保留房间配置和引擎选择，经典版 2.3.0 和低配优化版 3.0.0 均保留。新引擎需要手动选择，保存并重启房间后生效。无需重装游戏。
+**已有房间**　升级面板保留原配置和引擎选择。主列表提供营火版、上游 StarveJIT 和官方原版。旧版可在「历史版本与开发预览」中选择。切换时无需重装游戏。
 
 [更新指南](docs/UPDATES.md)　·　[使用手册](docs/OPERATIONS.md)　·　[引擎实测](docs/ENGINE.md)　·　[验证记录](docs/VALIDATION.md)
 
@@ -69,10 +69,10 @@
 curl -fsSL https://github.com/gatew064-eng/dst-server-panel/releases/latest/download/install.sh | bash
 ```
 
-**镜像加速**　访问 GitHub 困难时，改用这条命令安装 v3.1.5。
+**镜像加速**　访问 GitHub 困难时，改用这条命令安装 v3.2.0。
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v3.1.5/install.sh | bash -s -- --mirror https://gh-proxy.com
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v3.2.0/install.sh | bash -s -- --mirror https://gh-proxy.com
 ```
 
 两条命令任选其一。加速版通过 jsDelivr 获取脚本，优先从 gh-proxy.com 下载运行包。安装器会核对文件大小和 SHA-256。只使用你信任的脚本来源。
@@ -112,7 +112,7 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v3.1.5/inst
 
 | 环境 | 当前验证范围 |
 | --- | --- |
-| 面板 3.1.5 | 新版和旧房间格式兼容检查、Ubuntu x86-64 离线启动入口与发行包校验。3.1 系列引擎须单独选择，详见[双世界对照](docs/Campfire-3.1.5-comparison.md)。 |
+| 面板 3.2.0 | 旧房间引擎选择、历史库按需安装、完整性检查、Ubuntu x86-64 离线启动入口与发行包。营火引擎须单独选择，详见[双世界对照](docs/Campfire-3.2.0-comparison.md)。 |
 | 营火 3.0.0 | Ubuntu x86-64 专服 768999 双世界离线运行，核对 VM 接口、脚本校验、跨进程共享和尾页恢复。其他专服构建不启用该资源压缩路径。 |
 | 面板 2.5.1 | 对照本地专服核对全部 181 个世界设置键的贴图映射。核对 9 个真实工坊条目的缩略图和缺图时的文字显示。 |
 | 面板 2.5.0 | 离线构建 Ubuntu x86-64 程序，验证世界设置导出、模组批量启停和只读权限。手机截图来自浏览器模拟。 |
@@ -172,10 +172,10 @@ curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v3.1.5/inst
 
 **v1.4.0 及以上托管版**　保存世界、停止所有房间并备份，等维护任务结束后，在「更新中心 → 营火管理面板」点击「一键更新」。网页会自动重连。如果新版无法通过原密钥登录、房间读取和版本检查，服务会自动回退。成功后也可以在同一位置恢复上个面板版本。
 
-**需要新版终端工具或旧面板无法访问 GitHub**　网页更新仅替换程序。要一并安装 v3.1.5 的证书、诊断和服务管理工具，先保存世界、停止全部房间并备份，等待下载结束或取消任务，再在已托管的服务器上执行下面一条命令。
+**需要新版终端工具或旧面板无法访问 GitHub**　网页更新仅替换程序。要一并安装 v3.2.0 的证书、诊断和服务管理工具，先保存世界、停止全部房间并备份，等待下载结束或取消任务，再在已托管的服务器上执行下面一条命令。
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v3.1.5/install.sh | bash -s -- --mirror https://gh-proxy.com --upgrade
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v3.2.0/install.sh | bash -s -- --mirror https://gh-proxy.com --upgrade
 ```
 
 使用原地址和密钥登录。手动运行 `./start.sh` 的用户请先阅读[迁移说明](docs/CONNECT.md)。

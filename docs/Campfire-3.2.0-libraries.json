@@ -1,0 +1,18 @@
+{
+  "track": "release",
+  "panel": "3.2.0",
+  "engine": "3.2.0",
+  "upstreamCommit": "b238f7c615f1eea7d01355f233d0e7856ce90f18",
+  "runtimeTested": true,
+  "scope": "offline dedicated server 768999, Master and Caves, five mods, zero players, short run",
+  "3.1.5": {
+    "libstarvejit_dst.so": "1e7dfee151547e15f571141011eaf958ffac268857f4d436d644707a005cb9f5",
+    "libstarvejit.so": "f1ea41a61075b88ba4e71486e85c0189b637211e2d8f5d00d4c9d213ff85f2a8",
+    "libcamp_resources.so": "8fc8065fa07bfd521c8c34c089a61a01a9382bebc5912c27d1638c67e637d600"
+  },
+  "3.2.0": {
+    "libstarvejit_dst.so": "cf275ae2840cd64ac1eb9a31a6426979b77d676a6feb391379acd63d7059b70a",
+    "libstarvejit.so": "000b1051dd33d40b1d294eb475989a930fca0faa69516464af1e0abb974fd265",
+    "libcamp_resources.so": "8fc8065fa07bfd521c8c34c089a61a01a9382bebc5912c27d1638c67e637d600"
+  }
+}

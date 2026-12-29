@@ -1503,3 +1503,6 @@ fieldset{border:0;padding:0;min-inline-size:0}
 .batch-tools{position:sticky;top:72px;z-index:2}
 #mod-results{scroll-margin-top:8px}
 @media(max-width:760px){.batch-tools{top:61px}}
+.engine-archive{margin-top:18px;border-top:1px solid var(--line);padding-top:14px}
+.engine-archive>summary{cursor:pointer;font-weight:600;line-height:1.55;font-size:14px}
+.engine-archive[open]>summary{margin-bottom:14px}

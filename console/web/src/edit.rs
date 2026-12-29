@@ -1106,6 +1106,14 @@ pub fn click(act: &str, id: &str) {
                             | "campfire-motion"
                             | "campfire-hunt"
                             | "campfire-flow"
+                            | "campfire-delta"
+                            | "campfire-cycle"
+                            | "campfire-pulse"
+                            | "campfire-range"
+                            | "campfire-timer"
+                            | "campfire-nursery"
+                            | "campfire-bridge"
+                            | "campfire-release320"
                     )
                     || (s.summary.lab && id.starts_with("campfire"))
                 {
@@ -1117,7 +1125,16 @@ pub fn click(act: &str, id: &str) {
                     GameEngine::StarveJit
                 };
                 let enhanced = id.starts_with("campfire");
-                let flow = id == "campfire-flow";
+                let release320 = id == "campfire-release320";
+                let bridge = id == "campfire-bridge";
+                let nursery = bridge || id == "campfire-nursery";
+                let timer = nursery || id == "campfire-timer";
+                let range = timer || id == "campfire-range";
+                let pulse = range || id == "campfire-pulse";
+                let cycle = pulse || id == "campfire-cycle";
+                let delta = cycle || id == "campfire-delta";
+                // A panel rollback to v3.1.5 can read the legacy selection.
+                let flow = release320 || delta || id == "campfire-flow";
                 let hunt = flow || id == "campfire-hunt";
                 let motion = hunt || id == "campfire-motion";
                 let scene = motion || id == "campfire-scene";
@@ -1135,6 +1152,14 @@ pub fn click(act: &str, id: &str) {
                     || s.room.campfire_motion != motion
                     || s.room.campfire_hunt != hunt
                     || s.room.campfire_flow != flow
+                    || s.room.campfire_delta != delta
+                    || s.room.campfire_cycle != cycle
+                    || s.room.campfire_pulse != pulse
+                    || s.room.campfire_range != range
+                    || s.room.campfire_timer != timer
+                    || s.room.campfire_nursery != nursery
+                    || s.room.campfire_bridge != bridge
+                    || s.room.campfire_release320 != release320
                 {
                     s.room.campfire_preview = preview;
                     s.room.campfire_memory = memory;
@@ -1144,6 +1169,14 @@ pub fn click(act: &str, id: &str) {
                     s.room.campfire_motion = motion;
                     s.room.campfire_hunt = hunt;
                     s.room.campfire_flow = flow;
+                    s.room.campfire_delta = delta;
+                    s.room.campfire_cycle = cycle;
+                    s.room.campfire_pulse = pulse;
+                    s.room.campfire_range = range;
+                    s.room.campfire_timer = timer;
+                    s.room.campfire_nursery = nursery;
+                    s.room.campfire_bridge = bridge;
+                    s.room.campfire_release320 = release320;
                     s.room.engine = next;
                     s.room.campfire_vm = enhanced;
                     s.dirty = s.creating || !s.summary.rooms.iter().any(|old| old == &s.room);
@@ -1341,6 +1374,14 @@ pub fn click(act: &str, id: &str) {
                     CampfireBuild::Motion => "engine/repair-campfire-motion",
                     CampfireBuild::Hunt => "engine/repair-campfire-hunt",
                     CampfireBuild::Flow => "engine/repair-campfire-flow",
+                    CampfireBuild::Delta => "engine/repair-campfire-delta",
+                    CampfireBuild::Cycle => "engine/repair-campfire-cycle",
+                    CampfireBuild::Pulse => "engine/repair-campfire-pulse",
+                    CampfireBuild::Range => "engine/repair-campfire-range",
+                    CampfireBuild::Timer => "engine/repair-campfire-timer",
+                    CampfireBuild::Nursery => "engine/repair-campfire-nursery",
+                    CampfireBuild::Bridge => "engine/repair-campfire-bridge",
+                    CampfireBuild::Release320 => "engine/repair-campfire-release320",
                     CampfireBuild::Base => "engine/repair-campfire",
                 };
                 let package: Package = send(route, &Action::named("repair")).await?;
@@ -1353,6 +1394,14 @@ pub fn click(act: &str, id: &str) {
                     CampfireBuild::Motion => s.summary.campfire_motion = package,
                     CampfireBuild::Hunt => s.summary.campfire_hunt = package,
                     CampfireBuild::Flow => s.summary.campfire_flow = package,
+                    CampfireBuild::Delta => s.summary.campfire_delta = package,
+                    CampfireBuild::Cycle => s.summary.campfire_cycle = package,
+                    CampfireBuild::Pulse => s.summary.campfire_pulse = package,
+                    CampfireBuild::Range => s.summary.campfire_range = package,
+                    CampfireBuild::Timer => s.summary.campfire_timer = package,
+                    CampfireBuild::Nursery => s.summary.campfire_nursery = package,
+                    CampfireBuild::Bridge => s.summary.campfire_bridge = package,
+                    CampfireBuild::Release320 => s.summary.campfire_release320 = package,
                     CampfireBuild::Base => s.summary.campfire = package,
                 });
                 Ok("已校验并恢复营火版运行库，上游版保持不变".into())

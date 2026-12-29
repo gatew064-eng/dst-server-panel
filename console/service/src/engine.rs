@@ -236,6 +236,14 @@ fn mapped_campfire(pid: u32, dir: &std::path::Path) -> bool {
                 | catalog::MOTION_DIR
                 | catalog::HUNT_DIR
                 | catalog::FLOW_DIR
+                | catalog::DELTA_DIR
+                | catalog::CYCLE_DIR
+                | catalog::PULSE_DIR
+                | catalog::RANGE_DIR
+                | catalog::TIMER_DIR
+                | catalog::NURSERY_DIR
+                | catalog::BRIDGE_DIR
+                | catalog::RELEASE320_DIR
         )
     ) {
         return false;

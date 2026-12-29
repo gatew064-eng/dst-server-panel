@@ -20,10 +20,10 @@ bash install.sh
 
 ## 镜像与下载线路
 
-GitHub 首页或 Release 无法访问时，下面这条命令从 jsDelivr 获取固定版本的安装脚本，优先通过 gh-proxy.com 下载 v3.1.5 运行包。也可以把最后的地址换成 `https://ghproxy.net` 或你的 HTTPS 镜像前缀。
+GitHub 首页或 Release 无法访问时，下面这条命令从 jsDelivr 获取固定版本的安装脚本，优先通过 gh-proxy.com 下载 v3.2.0 运行包。也可以把最后的地址换成 `https://ghproxy.net` 或你的 HTTPS 镜像前缀。
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v3.1.5/install.sh | bash -s -- --mirror https://gh-proxy.com
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v3.2.0/install.sh | bash -s -- --mirror https://gh-proxy.com
 ```
 
 自定义镜像应接受「前缀 + 斜杠 + 完整 GitHub 下载 URL」的请求，支持带路径和端口的 HTTPS 前缀。请勿填写账号、令牌、查询参数、片段或文件名。指定前缀后会优先尝试它，失败仍会尝试原站和其他内置线路。安装器会保存显式传入的 `--mirror` 设置。
@@ -46,7 +46,7 @@ printf '%s\n' 'https://ghproxy.net' | sudo tee /etc/campfire/mirror >/dev/null
 
 - **适用范围**　营火面板和 StarveJIT 的公开发行包。引擎已内置，正常启服无需再次从 GitHub 下载。检查新的 StarveJIT 版本和获取其兼容性资料仍需访问上游。专服和创意工坊走 Steam，系统依赖走 Ubuntu 软件源。
 - **来源和校验**　加速服务可以看到请求方 IP 和公开文件路径。面板不会把管理员密钥、Klei 令牌或世界文件发给镜像。运行包须与版本信息中的长度和 SHA-256 一致。校验无法替代对脚本或版本信息来源的信任。网络条件和 CDN 缓存可能影响可用性。
-- **离线传包**　如已从同一次正式发行取得 `install.sh` 与运行包，可在文件所在目录执行 `bash install.sh --archive ./Campfire-3.1.5-Ubuntu-x86_64.tar.gz`。系统依赖和游戏内容仍需另外准备。
+- **离线传包**　如已从同一次正式发行取得 `install.sh` 与运行包，可在文件所在目录执行 `bash install.sh --archive ./Campfire-3.2.0-Ubuntu-x86_64.tar.gz`。系统依赖和游戏内容仍需另外准备。
 
 ## 指定访问地址与证书
 
@@ -119,7 +119,7 @@ v1.4.0 起可在「更新中心 → 营火管理面板」检查并安装正式�
 **已安装托管版的用户**　先保存世界、备份并停止所有房间，完成或取消维护任务，再运行下面的命令。它会先校验运行包，再检查当前面板状态并部署程序、终端工具和 systemd 服务。仅网页更新后还没有新版终端工具时，也可使用这个命令。
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v3.1.5/install.sh | bash -s -- --mirror https://gh-proxy.com --upgrade
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v3.2.0/install.sh | bash -s -- --mirror https://gh-proxy.com --upgrade
 ```
 
 - 同一程序和服务配置无需重复重启。升级沿用原地址、端口、数据目录和管理员密钥。`--upgrade` 不能搭配 `--host`、`--port`、`--cert`、`--key`。

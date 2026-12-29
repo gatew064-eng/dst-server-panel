@@ -134,6 +134,14 @@ fn summary(s: &Server, user: MemberKey, focus: Option<u32>) -> Http {
         campfire_motion,
         campfire_hunt,
         campfire_flow,
+        campfire_delta,
+        campfire_cycle,
+        campfire_pulse,
+        campfire_range,
+        campfire_timer,
+        campfire_nursery,
+        campfire_bridge,
+        campfire_release320,
     ] = p.packages();
     let summary = Summary {
         lab: cfg!(windows),
@@ -187,6 +195,14 @@ fn summary(s: &Server, user: MemberKey, focus: Option<u32>) -> Http {
         campfire_motion,
         campfire_hunt,
         campfire_flow,
+        campfire_delta,
+        campfire_cycle,
+        campfire_pulse,
+        campfire_range,
+        campfire_timer,
+        campfire_nursery,
+        campfire_bridge,
+        campfire_release320,
     };
     data(Ok(summary))
 }
@@ -278,6 +294,30 @@ async fn repair_hunt(State(s): State<App>, h: HeaderMap) -> Http {
 }
 async fn repair_flow(State(s): State<App>, h: HeaderMap) -> Http {
     repair_vm(s, h, Some(CampfireBuild::Flow)).await
+}
+async fn repair_delta(State(s): State<App>, h: HeaderMap) -> Http {
+    repair_vm(s, h, Some(CampfireBuild::Delta)).await
+}
+async fn repair_cycle(State(s): State<App>, h: HeaderMap) -> Http {
+    repair_vm(s, h, Some(CampfireBuild::Cycle)).await
+}
+async fn repair_pulse(State(s): State<App>, h: HeaderMap) -> Http {
+    repair_vm(s, h, Some(CampfireBuild::Pulse)).await
+}
+async fn repair_range(State(s): State<App>, h: HeaderMap) -> Http {
+    repair_vm(s, h, Some(CampfireBuild::Range)).await
+}
+async fn repair_timer(State(s): State<App>, h: HeaderMap) -> Http {
+    repair_vm(s, h, Some(CampfireBuild::Timer)).await
+}
+async fn repair_nursery(State(s): State<App>, h: HeaderMap) -> Http {
+    repair_vm(s, h, Some(CampfireBuild::Nursery)).await
+}
+async fn repair_bridge(State(s): State<App>, h: HeaderMap) -> Http {
+    repair_vm(s, h, Some(CampfireBuild::Bridge)).await
+}
+async fn repair_release320(State(s): State<App>, h: HeaderMap) -> Http {
+    repair_vm(s, h, Some(CampfireBuild::Release320)).await
 }
 async fn repair_memory(State(s): State<App>, h: HeaderMap) -> Http {
     repair_vm(s, h, Some(CampfireBuild::Memory)).await
@@ -606,6 +646,14 @@ pub fn router() -> Router<App> {
         .route("/api/engine/repair-campfire-motion", post(repair_motion))
         .route("/api/engine/repair-campfire-hunt", post(repair_hunt))
         .route("/api/engine/repair-campfire-flow", post(repair_flow))
+        .route("/api/engine/repair-campfire-delta", post(repair_delta))
+        .route("/api/engine/repair-campfire-cycle", post(repair_cycle))
+        .route("/api/engine/repair-campfire-pulse", post(repair_pulse))
+        .route("/api/engine/repair-campfire-range", post(repair_range))
+        .route("/api/engine/repair-campfire-timer", post(repair_timer))
+        .route("/api/engine/repair-campfire-nursery", post(repair_nursery))
+        .route("/api/engine/repair-campfire-bridge", post(repair_bridge))
+        .route("/api/engine/repair-campfire-release320", post(repair_release320))
         .route(
             "/api/engine/repair-campfire-simulation",
             post(repair_simulation),

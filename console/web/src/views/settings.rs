@@ -72,34 +72,43 @@ fn engine(s: &Page) -> Markup {
     let p = s.summary.package_for(&s.room);
     let current = s.room.engine;
     let campfire = s.room.uses_campfire();
-    let chosen = if s.room.campfire_build() == Some(CampfireBuild::Flow) {
-        "campfire-flow"
-    } else if s.room.campfire_build() == Some(CampfireBuild::Hunt) {
-        "campfire-hunt"
-    } else if s.room.campfire_build() == Some(CampfireBuild::Motion) {
-        "campfire-motion"
-    } else if s.room.campfire_build() == Some(CampfireBuild::Scene) {
-        "campfire-scene"
-    } else if s.room.campfire_build() == Some(CampfireBuild::Query) {
-        "campfire-query"
-    } else if s.room.campfire_build() == Some(CampfireBuild::Simulation) {
-        "campfire-simulation"
-    } else if s.room.campfire_build() == Some(CampfireBuild::Memory) {
-        "campfire-memory"
-    } else if campfire && s.room.campfire_preview {
-        "campfire-preview"
-    } else if campfire {
-        "campfire"
-    } else if current == GameEngine::Stock {
-        "stock"
-    } else {
-        "starvejit"
+    let chosen = match s.room.campfire_build() {
+        Some(CampfireBuild::Release320) => "campfire-release320",
+        Some(CampfireBuild::Bridge) => "campfire-bridge",
+        Some(CampfireBuild::Nursery) => "campfire-nursery",
+        Some(CampfireBuild::Timer) => "campfire-timer",
+        Some(CampfireBuild::Range) => "campfire-range",
+        Some(CampfireBuild::Pulse) => "campfire-pulse",
+        Some(CampfireBuild::Cycle) => "campfire-cycle",
+        Some(CampfireBuild::Delta) => "campfire-delta",
+        Some(CampfireBuild::Flow) => "campfire-flow",
+        Some(CampfireBuild::Hunt) => "campfire-hunt",
+        Some(CampfireBuild::Motion) => "campfire-motion",
+        Some(CampfireBuild::Scene) => "campfire-scene",
+        Some(CampfireBuild::Query) => "campfire-query",
+        Some(CampfireBuild::Simulation) => "campfire-simulation",
+        Some(CampfireBuild::Memory) => "campfire-memory",
+        Some(CampfireBuild::Preview) => "campfire-preview",
+        Some(CampfireBuild::Base) => "campfire",
+        None if current == GameEngine::Stock => "stock",
+        None => "starvejit",
     };
     let locked = s.locked() || s.busy;
     let build = if s.status.active && !s.status.version.is_empty() {
         &s.status.version
     } else {
         &p.build
+    };
+    let engine_card = |id: &str, name: &str, ico: &str, ver: &str, note: &str| html! {
+        button type="button" class=(if chosen==id{"sj-choice chosen"}else{"sj-choice"})
+            data-act="set-engine" data-id=(id) aria-pressed=(chosen==id) disabled[locked]{
+            span.engine-symbol{@if id.starts_with("campfire"){img src="/icon.svg" width="36" height="36" alt="";}@else{(icon(ico))}}
+            span.sj-title{
+                strong{(name) @if !ver.is_empty(){small{" v"(ver)}}}
+                span{(note)}
+            }
+            span.sj-check{@if chosen==id{(icon("check"))}}
+        }
     };
     let w = if s.room.caves { 2 } else { 1 };
     html! {
@@ -110,29 +119,40 @@ fn engine(s: &Page) -> Markup {
                 (title("选择引擎","地面与洞穴使用同一种引擎。保存后下次启动生效，原有地图、模组和玩家存档会保留。"))
                 div class=(if s.summary.lab{"sj-choices"}else{"sj-choices with-campfire"}){
                     @for (id,name,ico,ver,note) in [
+                        ("campfire-release320","营火版 · 正式版","cpu",CAMPFIRE_RELEASE320_VERSION,"针对地面与洞穴同开，优化生物行为、空间查询和模组内存。可同时开启 CPU 均衡与内存共享。"),
                         ("starvejit","StarveJIT 上游版","cpu",s.summary.package.version.as_str(),"使用上游发布的原版运行库，可在更新中心独立升级或回退。"),
-                        ("campfire","营火版 · 经典","ram",CAMPFIRE_BASE_VERSION,"已有营火房间默认沿用此版。需要对照新内核或排查模组兼容问题时，可切回此版。"),
-                        ("campfire-preview","营火版 · 性能","ram",CAMPFIRE_VM_VERSION,"保留 2.6.7 的实体读写优化。原性能预览房间继续使用此版。"),
-                        ("campfire-memory","营火版 · 低配优化","ram",CAMPFIRE_MEMORY_VERSION,"优化实体读写、模组私有表和内存页复用。专服 768999 开启多模组省内存且系统支持时，还可压缩并共享只读资源。"),
-                        ("campfire-simulation","营火版 · 模拟优化预览","ram",CAMPFIRE_SIMULATION_VERSION,"保留 3.1.0 的索敌修复、寻路和增量回收。双世界短测的内存低于上游，CPU 仍高于上游。"),
-                        ("campfire-query","营火版 · 查询优化预览","cpu",CAMPFIRE_QUERY_VERSION,"双世界短测中常规 CPU 低于 3.1.0，集中查询更慢。尚未验证四人长服，建议先在备份房间试用。"),
-                        ("campfire-scene","营火版 · 密集索敌预览","cpu",CAMPFIRE_SCENE_VERSION,"同轮双世界离线短测，CPU 比 3.1.1 低 11.27%，比上游高 11.04%。密集索敌已启用，A* 仅用于虚拟房间。四人长服待验证。"),
-                        ("campfire-motion","营火版 · 实体更新预览","cpu",CAMPFIRE_MOTION_VERSION,"优化移动实体、Lua 查表和回收，保留只读资源共享。四人长服尚未验证，建议先用备份房间试用。"),
-                        ("campfire-flow","营火版 · 常规更新预览","cpu",CAMPFIRE_FLOW_VERSION,"双世界离线短测，整服 CPU 比 3.1.4 R1 低 6.94%，比 3.1.3 高 5.60%。保留资源共享，四人长服未验证。建议先在备份副本试用。"),
-                        ("campfire-hunt","营火版 · 洞穴与索敌预览","cpu",CAMPFIRE_HUNT_VERSION,"R1 双世界短测整服 CPU 比参数对齐的上游高 11.52%。保留已有选择，正式房间请先在副本上验证。"),
                         ("stock","官方原版","shield","","直接启动官方专服，适合游戏更新后或排查模组兼容问题。")
                     ]{
                       @if !id.starts_with("campfire") || !s.summary.lab {
-                        button type="button" class=(if chosen==id{"sj-choice chosen"}else{"sj-choice"})
-                            data-act="set-engine" data-id=(id) aria-pressed=(chosen==id) disabled[locked]{
-                            span.engine-symbol{@if id.starts_with("campfire"){img src="/icon.svg" width="36" height="36" alt="";}@else{(icon(ico))}}
-                            span.sj-title{
-                                strong{(name) @if !ver.is_empty(){small{" v"(ver)}}}
-                                span{(note)}
-                            }
-                            span.sj-check{@if chosen==id{(icon("check"))}}
-                        }
+                        (engine_card(id,name,ico,ver,note))
                       }
+                    }
+                }
+                @if !s.summary.lab {
+                    details.engine-archive open[campfire && chosen!="campfire-release320"]{
+                        summary{"历史版本与开发预览 · 按需安装" @if campfire && chosen!="campfire-release320" { " · 当前 v"(p.version) }}
+                        div.sj-choices.with-campfire{
+                            @for (id,name,ico,ver,note) in [
+                                ("campfire-bridge","营火版 · 行为树 JIT 与内存预览","cpu",CAMPFIRE_BRIDGE_VERSION,"加速原版行为树的分支重置与状态更新。按分配频率调整回收后保留的内存。保留空间查询和资源共享。尚未做整服验证，建议仅用于存档副本。"),
+                                ("campfire-nursery","营火版 · 临时内存与回收预览","cpu",CAMPFIRE_NURSERY_VERSION,"减少 Lua 临时数组的分配次数，批量回收普通表。保留空间查询、AI 调度和资源共享。未做整服验证，建议仅用于存档副本。"),
+                                ("campfire-timer","营火版 · 行为树与唤醒预览","cpu",CAMPFIRE_TIMER_VERSION,"合并优先级分支重置，优化 AI 唤醒时间计算和队列调度。保留范围查询和资源共享。尚未实机验证，建议仅用于存档副本。"),
+                                ("campfire-range","营火版 · 范围查询预览","cpu",CAMPFIRE_RANGE_VERSION,"优化重复范围搜索和标签筛选，保留 AI 调度和资源共享。尚未实机验证，建议只在存档副本中使用。"),
+                                ("campfire-pulse","营火版 · AI 调度预览","cpu",CAMPFIRE_PULSE_VERSION,"优化组件调度、行为树和寻路调用，保留资源共享。尚未实机验证，建议只在存档副本中使用。"),
+                                ("campfire-cycle","营火版 · 主循环预览","cpu",CAMPFIRE_CYCLE_VERSION,"优化复合索敌、组件回调和大表回收。保留资源共享。仅通过编译，建议只在存档副本中使用。"),
+                                ("campfire-delta","营火版 · 增量查询预览","cpu",CAMPFIRE_DELTA_VERSION,"按变化更新索敌候选、平台查询与组件名拼接。保留资源共享。开发预览未做运行测试，建议仅用于存档副本。"),
+                                ("campfire-flow","营火版 · 常规更新预览","cpu",CAMPFIRE_FLOW_VERSION,"双世界离线短测，整服 CPU 比 3.1.4 R1 低 6.94%，比 3.1.3 高 5.60%。保留资源共享，四人长服未验证。建议先在备份副本试用。"),
+                                ("campfire-hunt","营火版 · 洞穴与索敌预览","cpu",CAMPFIRE_HUNT_VERSION,"R1 双世界短测整服 CPU 比参数对齐的上游高 11.52%。保留已有选择，正式房间请先在副本上验证。"),
+                                ("campfire-motion","营火版 · 实体更新预览","cpu",CAMPFIRE_MOTION_VERSION,"优化移动实体、Lua 查表和回收，保留只读资源共享。四人长服尚未验证，建议先用备份房间试用。"),
+                                ("campfire-scene","营火版 · 密集索敌预览","cpu",CAMPFIRE_SCENE_VERSION,"同轮双世界离线短测，CPU 比 3.1.1 低 11.27%，比上游高 11.04%。密集索敌已启用，A* 仅用于虚拟房间。四人长服待验证。"),
+                                ("campfire-query","营火版 · 查询优化预览","cpu",CAMPFIRE_QUERY_VERSION,"双世界短测中常规 CPU 低于 3.1.0，集中查询更慢。尚未验证四人长服，建议先在备份房间试用。"),
+                                ("campfire-simulation","营火版 · 模拟优化预览","ram",CAMPFIRE_SIMULATION_VERSION,"保留 3.1.0 的索敌修复、寻路和增量回收。双世界短测的内存低于上游，CPU 仍高于上游。"),
+                                ("campfire-memory","营火版 · 低配优化","ram",CAMPFIRE_MEMORY_VERSION,"优化实体读写、模组私有表和内存页复用。专服 768999 开启多模组省内存且系统支持时，还可压缩并共享只读资源。"),
+                                ("campfire-preview","营火版 · 性能","ram",CAMPFIRE_VM_VERSION,"保留 2.6.7 的实体读写优化。原性能预览房间继续使用此版。"),
+                                ("campfire","营火版 · 经典","ram",CAMPFIRE_BASE_VERSION,"已有营火房间默认沿用此版。需要对照新内核或排查模组兼容问题时，可切回此版。"),
+                            ]{
+                                (engine_card(id,name,ico,ver,note))
+                            }
+                        }
                     }
                 }
                 @if campfire {
@@ -226,11 +246,11 @@ fn engine(s: &Page) -> Markup {
                     (title(if campfire{"营火版运行库"}else{"上游版运行库"},if campfire{"随面板更新，修复时保留上游版本选择。"}else{"检查正式版和专服兼容性，或从内置副本恢复运行库。"}))
                     @if s.owner(){div.row{
                         (button("go","updates","download","更新中心","small",s.dirty))
-                        (button(if campfire{"repair-campfire"}else{"repair"},"","refresh",if campfire{"修复营火版"}else if p.version==SJ_VERSION{"修复引擎"}else{"恢复内置版"},"small",locked||s.dirty||!s.summary.active.is_empty()||s.summary.maintenance.busy))
+                        (button(if campfire{"repair-campfire"}else{"repair"},"","refresh",if p.deferred{"立即安装"}else if campfire{"修复营火版"}else if p.version==SJ_VERSION{"修复引擎"}else{"恢复内置版"},"small",locked||s.dirty||!s.summary.active.is_empty()||s.summary.maintenance.busy))
                     }}
                 }
                 dl.facts{
-                    dt{"安装校验"} dd{(if p.installed{"已通过 SHA-256 校验"}else{"待修复"})}
+                    dt{"安装校验"} dd{(if p.installed{"已通过 SHA-256 校验"}else if p.deferred{"已内置，首次启动时解压并校验"}else{"待修复"})}
                     dt{"游戏版本"} dd{(if build.is_empty(){if s.summary.lab{"进入 Ubuntu 后自动检查"}else{"未识别"}}else{build.as_str()})}
                     dt{"支持版本"} dd{(p.builds.join(" · "))}
                     dt{"故障上报"} dd{"已关闭"}
