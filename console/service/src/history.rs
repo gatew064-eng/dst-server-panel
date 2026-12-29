@@ -584,6 +584,7 @@ mod tests {
                         severe: 1,
                         peak_ms: 107,
                         span_ms: 16000,
+                    thread: None,
                     }),
                     ..Default::default()
                 })

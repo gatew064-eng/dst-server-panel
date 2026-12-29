@@ -142,6 +142,7 @@ fn summary(s: &Server, user: MemberKey, focus: Option<u32>) -> Http {
         campfire_nursery,
         campfire_bridge,
         campfire_release320,
+        campfire_preview321,
     ] = p.packages();
     let summary = Summary {
         lab: cfg!(windows),
@@ -203,6 +204,7 @@ fn summary(s: &Server, user: MemberKey, focus: Option<u32>) -> Http {
         campfire_nursery,
         campfire_bridge,
         campfire_release320,
+        campfire_preview321,
     };
     data(Ok(summary))
 }
@@ -318,6 +320,9 @@ async fn repair_bridge(State(s): State<App>, h: HeaderMap) -> Http {
 }
 async fn repair_release320(State(s): State<App>, h: HeaderMap) -> Http {
     repair_vm(s, h, Some(CampfireBuild::Release320)).await
+}
+async fn repair_preview321(State(s): State<App>, h: HeaderMap) -> Http {
+    repair_vm(s, h, Some(CampfireBuild::Preview321)).await
 }
 async fn repair_memory(State(s): State<App>, h: HeaderMap) -> Http {
     repair_vm(s, h, Some(CampfireBuild::Memory)).await
@@ -654,6 +659,7 @@ pub fn router() -> Router<App> {
         .route("/api/engine/repair-campfire-nursery", post(repair_nursery))
         .route("/api/engine/repair-campfire-bridge", post(repair_bridge))
         .route("/api/engine/repair-campfire-release320", post(repair_release320))
+        .route("/api/engine/repair-campfire-preview321", post(repair_preview321))
         .route(
             "/api/engine/repair-campfire-simulation",
             post(repair_simulation),

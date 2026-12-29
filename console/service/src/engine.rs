@@ -244,6 +244,7 @@ fn mapped_campfire(pid: u32, dir: &std::path::Path) -> bool {
                 | catalog::NURSERY_DIR
                 | catalog::BRIDGE_DIR
                 | catalog::RELEASE320_DIR
+                | catalog::PREVIEW321_DIR
         )
     ) {
         return false;

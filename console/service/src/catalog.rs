@@ -138,6 +138,19 @@ pub const RELEASE320_LOADER: (u64, &str) = (
     2_492_480,
     "cf275ae2840cd64ac1eb9a31a6426979b77d676a6feb391379acd63d7059b70a",
 );
+pub const PREVIEW321_DIR: &str = concat!("campfire-", camp_core::campfire_preview321_version!());
+pub const PREVIEW321_LIB: (u64, &str) = (
+    1_860_416,
+    "3af613e9cc7822ddf45f76ed4646167aa18b9b02a3bd5bc11d98660f94b45e95",
+);
+pub const PREVIEW321_LOADER: (u64, &str) = (
+    2_493_600,
+    "3d138d0fded185bc151abd731b5f354822edb0754faa0efe30554c087f063e45",
+);
+pub const PREVIEW321_RESOURCE: (u64, &str) = (
+    36_824,
+    "4a9d2a3dd5f45a227817916831c3b4440d5947da89b6e66b6ef3b87bca155c44",
+);
 pub const SIMULATION_RESOURCE: (u64, &str) = (
     36256,
     "8fc8065fa07bfd521c8c34c089a61a01a9382bebc5912c27d1638c67e637d600",
@@ -145,6 +158,7 @@ pub const SIMULATION_RESOURCE: (u64, &str) = (
 pub fn resource_lib(dir: &Path) -> Option<(u64, &'static str)> {
     match dir.file_name().and_then(|s| s.to_str()) {
         Some(MEMORY_DIR) => Some(RESOURCE_LIB),
+        Some(PREVIEW321_DIR) => Some(PREVIEW321_RESOURCE),
         Some(SIMULATION_DIR | QUERY_DIR | SCENE_DIR | MOTION_DIR | HUNT_DIR | FLOW_DIR | DELTA_DIR | CYCLE_DIR | PULSE_DIR | RANGE_DIR | TIMER_DIR | NURSERY_DIR | BRIDGE_DIR | RELEASE320_DIR) => Some(SIMULATION_RESOURCE),
         _ => None,
     }
@@ -186,6 +200,7 @@ pub fn bundled(build: CampfireBuild) -> (&'static str, (u64, &'static str)) {
         CampfireBuild::Nursery => (NURSERY_DIR, NURSERY_LIB),
         CampfireBuild::Bridge => (BRIDGE_DIR, BRIDGE_LIB),
         CampfireBuild::Release320 => (RELEASE320_DIR, RELEASE320_LIB),
+        CampfireBuild::Preview321 => (PREVIEW321_DIR, PREVIEW321_LIB),
     }
 }
 
@@ -279,7 +294,7 @@ pub fn manifest(dir: &Path) -> Result<Manifest, String> {
     let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     if matches!(
         name,
-        CAMPFIRE_DIR | BASE_DIR | MEMORY_DIR | SIMULATION_DIR | QUERY_DIR | SCENE_DIR | MOTION_DIR | HUNT_DIR | FLOW_DIR | DELTA_DIR | CYCLE_DIR | PULSE_DIR | RANGE_DIR | TIMER_DIR | NURSERY_DIR | BRIDGE_DIR | RELEASE320_DIR
+        CAMPFIRE_DIR | BASE_DIR | MEMORY_DIR | SIMULATION_DIR | QUERY_DIR | SCENE_DIR | MOTION_DIR | HUNT_DIR | FLOW_DIR | DELTA_DIR | CYCLE_DIR | PULSE_DIR | RANGE_DIR | TIMER_DIR | NURSERY_DIR | BRIDGE_DIR | RELEASE320_DIR | PREVIEW321_DIR
     ) {
         // The game allowlist is shared. The 3.1+ family has paired loaders.
         // Upstream release selection never extends this compatibility list.
@@ -334,6 +349,10 @@ pub fn manifest(dir: &Path) -> Result<Manifest, String> {
             RELEASE320_DIR => {
                 base.libs[0] = (RELEASE320_LOADER.0, RELEASE320_LOADER.1.into());
                 RELEASE320_LIB
+            }
+            PREVIEW321_DIR => {
+                base.libs[0] = (PREVIEW321_LOADER.0, PREVIEW321_LOADER.1.into());
+                PREVIEW321_LIB
             }
             QUERY_DIR => {
                 base.libs[0] = (QUERY_LOADER.0, QUERY_LOADER.1.into());

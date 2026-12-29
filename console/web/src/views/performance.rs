@@ -174,6 +174,9 @@ fn window(st: &Status, i: usize) -> Markup {
             @if let Some(f)=frames{
                 strong{(f.long) small{" / "(f.total)" 步"}}
                 small{(format!("最近 {:.1} 秒 · 严重 {} 次 · 最长 {} ms",f.span_ms as f64/1000.,f.severe,f.peak_ms))}
+                @if let Some(cost) = f.thread.filter(|_| f.long > 0) {
+                    small{(format!("长间隔内主线程用时 · 低于 8 ms 共 {} 次，至少 16 ms 共 {} 次，最高 {:.1} ms",cost.below_8ms,cost.at_least_16ms,cost.peak_us as f64/1000.))}
+                }
             }@else{
                 strong{"—"}
                 small{(if shard.is_some_and(|s|s.paused){"世界已暂停"}else if shard.is_none(){"世界未运行"}else{"等待有效模拟间隔"})}

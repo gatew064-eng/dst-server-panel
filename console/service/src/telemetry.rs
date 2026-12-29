@@ -6,7 +6,7 @@ use std::time::Instant;
 // The enhanced VM supplies a native simulation-tick callback. Older engines
 // report the number of advancing ticks too. Discard coarse clocks that
 // jump by whole seconds while hundreds of simulation steps are executed.
-const WATCH_NATIVE: &str = r#"pcall(function()local w,k,s=TheWorld,"_campfire_gaps_21",starvejit local g,f=s.campfire_frames,s.campfire_tick if type(g)~="function"or type(f)~="function"then return end local o=rawget(w,k)if o then o(true)end local j=w:DoPeriodicTask(0,f)g(true)rawset(w,k,function(z)if z then j:Cancel()g(false)rawset(w,k,nil)else print("CAMP_FRAME",g(true))end end)end)"#;
+const WATCH_NATIVE: &str = r#"pcall(function()local w,k,s=TheWorld,"_campfire_gaps_21",starvejit local g,f=s.campfire_frames,s.campfire_tick if type(g)~="function"or type(f)~="function"then return end local o=rawget(w,k)if o then o(true)end local j=w:DoPeriodicTask(0,f)g(true,true)rawset(w,k,function(z)if z then j:Cancel()g(false)rawset(w,k,nil)else print("CAMP_FRAME",g(true,true))end end)end)"#;
 const WATCH: &str = r#"pcall(function()local w,k,g=TheWorld,"_campfire_gaps_21",GetTimeReal if rawget(w,k)then return end local t,n,l,s,p,d,c=nil,0,0,0,0,0,0 local j=w:DoPeriodicTask(0,function()local b,r=pcall(g)if b and type(r)=="number"then if t then local a=r-t n=n+1 d=d+a if a>0 then c=c+1 end if a>=50 then l=l+1 end if a>=100 then s=s+1 end if a>p then p=a end end t=r end end)rawset(w,k,function(z)if z then j:Cancel()rawset(w,k,nil)else print("CAMP_FRAME",n,l,s,p,d,c)n,l,s,p,d,c=0,0,0,0,0,0 end end)end)"#;
 const UNWATCH: &str =
     r#"pcall(function() local f=rawget(TheWorld,"_campfire_gaps_21") if f then f(true) end end)"#;
@@ -189,6 +189,25 @@ fn parse_frames(text: &str) -> Option<FrameWindow> {
         Some(n) => n.parse::<u32>().ok()?,
         None => total,
     };
+    // Legacy engines send five numbers, the Lua fallback sends six.
+    // Keep unknown costs distinct from a measured zero.
+    let thread = match f.next() {
+        None => None,
+        Some(low) => {
+            let below_8ms = low.parse::<u32>().ok()?;
+            let at_least_16ms = f.next()?.parse::<u32>().ok()?;
+            let peak_us = f.next()?.parse::<u32>().ok()?;
+            if below_8ms.checked_add(at_least_16ms)? > long
+                || (long == 0 && peak_us != 0)
+                || (long != 0 && (below_8ms == long) != (peak_us < 8_000))
+                || (at_least_16ms > 0) != (peak_us >= 16_000)
+                || f64::from(peak_us) > (peak_ms + 3.) * 1000.
+            {
+                return None;
+            }
+            Some(camp_core::FrameCost { below_8ms, at_least_16ms, peak_us })
+        }
+    };
     if f.next().is_some()
         || advancing > total
         || advancing < total.div_ceil(2)
@@ -211,6 +230,7 @@ fn parse_frames(text: &str) -> Option<FrameWindow> {
         severe,
         peak_ms: peak_ms.round() as u32,
         span_ms: span_ms.round() as u32,
+        thread,
     })
 }
 
@@ -272,7 +292,8 @@ mod tests {
                 long: 2,
                 severe: 1,
                 peak_ms: 100,
-                span_ms: 217
+                span_ms: 217,
+                thread: None,
             })
         );
         assert!(s.lua_mib.is_some());
@@ -290,7 +311,12 @@ mod tests {
         assert!(parse_frames("601 1 1 1000 1000 1").is_none());
         assert!(parse_frames("120 2 2 1000 2000 2").is_none());
         assert!(parse_frames("600 1 1 1000 1000").is_none());
-        assert!(parse_frames("600 1 1 121 20004").is_some());
+        assert_eq!(parse_frames("600 1 1 121 20004").unwrap().thread, None);
+        let sample = parse_frames("480 5 1 104 16000 480 3 1 17300").unwrap();
+        assert_eq!(sample.thread.unwrap().peak_us, 17300);
+        assert!(parse_frames("480 0 0 39 16000 480 0 0 0").is_some());
+        assert!(parse_frames("480 1 0 67 16000 480 1 1 18000").is_none());
+        assert!(parse_frames("480 2 0 66 16000 480 0 0 20000").is_none());
         vm.load(
             r#"lines={} calls=0 starvejit={campfire_tick=function() steps=steps+1 end,campfire_frames=function(active)
             if active then calls=calls+1 return 480,2,1,124,16000 end

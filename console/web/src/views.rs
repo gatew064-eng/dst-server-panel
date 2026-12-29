@@ -233,6 +233,7 @@ mod tests {
                 severe: 1,
                 peak_ms: 113,
                 span_ms: 16010,
+                thread: Some(FrameCost { below_8ms: 2, at_least_16ms: 1, peak_us: 20500 }),
             }),
             ..Default::default()
         }];
@@ -241,6 +242,7 @@ mod tests {
             unpaired.contains("还没有匹配")
                 && unpaired.contains("56 ms")
                 && unpaired.contains("113 ms")
+                && unpaired.contains("20.5 ms")
         );
         let stage = |main| {
             Some(Stage {

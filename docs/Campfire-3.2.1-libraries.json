@@ -1,0 +1,17 @@
+{
+  "3.2.0": {
+    "libstarvejit_dst.so": "cf275ae2840cd64ac1eb9a31a6426979b77d676a6feb391379acd63d7059b70a",
+    "libstarvejit.so": "000b1051dd33d40b1d294eb475989a930fca0faa69516464af1e0abb974fd265",
+    "libcamp_resources.so": "8fc8065fa07bfd521c8c34c089a61a01a9382bebc5912c27d1638c67e637d600"
+  },
+  "3.2.1": {
+    "libstarvejit_dst.so": "3d138d0fded185bc151abd731b5f354822edb0754faa0efe30554c087f063e45",
+    "libstarvejit.so": "3af613e9cc7822ddf45f76ed4646167aa18b9b02a3bd5bc11d98660f94b45e95",
+    "libcamp_resources.so": "4a9d2a3dd5f45a227817916831c3b4440d5947da89b6e66b6ef3b87bca155c44"
+  },
+  "3.2.1-r1": {
+    "libstarvejit_dst.so": "3d138d0fded185bc151abd731b5f354822edb0754faa0efe30554c087f063e45",
+    "libstarvejit.so": "8560d208d494722f6712e3d3d16f696a50e90f72ba9daec4eb4441b1764040c2",
+    "libcamp_resources.so": "4a9d2a3dd5f45a227817916831c3b4440d5947da89b6e66b6ef3b87bca155c44"
+  }
+}

@@ -119,6 +119,8 @@ pub struct Room {
     // Independent release choice. Previous room JSON has no such field.
     #[serde(default)]
     pub campfire_release320: bool,
+    #[serde(default)]
+    pub campfire_preview321: bool,
     // Missing in pre-2.0 rooms. A panel upgrade must not change game policy.
     #[serde(flatten, with = "stored_tuning")]
     pub tuning: Tuning,
@@ -251,6 +253,13 @@ macro_rules! campfire_release320_version {
 }
 pub const CAMPFIRE_RELEASE320_VERSION: &str = crate::campfire_release320_version!();
 #[macro_export]
+macro_rules! campfire_preview321_version {
+    () => {
+        "3.2.1"
+    };
+}
+pub const CAMPFIRE_PREVIEW321_VERSION: &str = crate::campfire_preview321_version!();
+#[macro_export]
 macro_rules! campfire_base_version {
     () => {
         "2.3.0"
@@ -277,6 +286,7 @@ pub enum CampfireBuild {
     Nursery,
     Bridge,
     Release320,
+    Preview321,
 }
 impl CampfireBuild {
     pub fn version(self) -> &'static str {
@@ -298,6 +308,7 @@ impl CampfireBuild {
             Self::Nursery => CAMPFIRE_NURSERY_VERSION,
             Self::Bridge => CAMPFIRE_BRIDGE_VERSION,
             Self::Release320 => CAMPFIRE_RELEASE320_VERSION,
+            Self::Preview321 => CAMPFIRE_PREVIEW321_VERSION,
         }
     }
 }
@@ -451,6 +462,9 @@ impl Room {
         self.engine == GameEngine::StarveJit && self.campfire_vm
     }
     pub fn campfire_build(&self) -> Option<CampfireBuild> {
+        if self.campfire_preview321 {
+            return self.uses_campfire().then_some(CampfireBuild::Preview321);
+        }
         if self.campfire_release320 {
             return self.uses_campfire().then_some(CampfireBuild::Release320);
         }
@@ -516,6 +530,7 @@ impl Room {
                     | CampfireBuild::Nursery
                     | CampfireBuild::Bridge
                     | CampfireBuild::Release320
+                    | CampfireBuild::Preview321
             )
         )
     }
@@ -597,6 +612,7 @@ impl Room {
             campfire_nursery: false,
             campfire_bridge: false,
             campfire_release320: false,
+            campfire_preview321: false,
             tuning: Tuning::Standard,
             split_threads: false,
             auto_threads: false,
@@ -668,6 +684,14 @@ pub struct Player {
     pub world: String,
     pub ping_ms: Option<u32>,
 }
+/// Leader CPU between consecutive callbacks, restricted to gaps >=50 ms.
+/// This identifies little or substantial compute. It does not infer a cause.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct FrameCost {
+    pub below_8ms: u32,
+    pub at_least_16ms: u32,
+    pub peak_us: u32,
+}
 /// Gaps between consecutive world scheduler callbacks, in real milliseconds.
 /// No rendering, network tick or client frame-rate inference.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -677,6 +701,8 @@ pub struct FrameWindow {
     pub severe: u32,
     pub peak_ms: u32,
     pub span_ms: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<FrameCost>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -851,6 +877,8 @@ pub struct Summary {
     pub campfire_bridge: Package,
     #[serde(default)]
     pub campfire_release320: Package,
+    #[serde(default)]
+    pub campfire_preview321: Package,
     pub maintenance: Maintenance,
     pub account: String,
     pub role: String,
@@ -878,6 +906,7 @@ impl Summary {
             Some(CampfireBuild::Nursery) => &self.campfire_nursery,
             Some(CampfireBuild::Bridge) => &self.campfire_bridge,
             Some(CampfireBuild::Release320) => &self.campfire_release320,
+            Some(CampfireBuild::Preview321) => &self.campfire_preview321,
             None => &self.package,
         }
     }

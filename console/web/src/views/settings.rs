@@ -73,6 +73,7 @@ fn engine(s: &Page) -> Markup {
     let current = s.room.engine;
     let campfire = s.room.uses_campfire();
     let chosen = match s.room.campfire_build() {
+        Some(CampfireBuild::Preview321) => "campfire-preview321",
         Some(CampfireBuild::Release320) => "campfire-release320",
         Some(CampfireBuild::Bridge) => "campfire-bridge",
         Some(CampfireBuild::Nursery) => "campfire-nursery",
@@ -133,6 +134,7 @@ fn engine(s: &Page) -> Markup {
                         summary{"历史版本与开发预览 · 按需安装" @if campfire && chosen!="campfire-release320" { " · 当前 v"(p.version) }}
                         div.sj-choices.with-campfire{
                             @for (id,name,ico,ver,note) in [
+                                ("campfire-preview321","营火版 · 双世界优化预览","cpu",CAMPFIRE_PREVIEW321_VERSION,"优化实体遍历、查询结果表和小型资源共享。离线短测中洞穴长间隔增多，建议只用存档副本试用。"),
                                 ("campfire-bridge","营火版 · 行为树 JIT 与内存预览","cpu",CAMPFIRE_BRIDGE_VERSION,"加速原版行为树的分支重置与状态更新。按分配频率调整回收后保留的内存。保留空间查询和资源共享。尚未做整服验证，建议仅用于存档副本。"),
                                 ("campfire-nursery","营火版 · 临时内存与回收预览","cpu",CAMPFIRE_NURSERY_VERSION,"减少 Lua 临时数组的分配次数，批量回收普通表。保留空间查询、AI 调度和资源共享。未做整服验证，建议仅用于存档副本。"),
                                 ("campfire-timer","营火版 · 行为树与唤醒预览","cpu",CAMPFIRE_TIMER_VERSION,"合并优先级分支重置，优化 AI 唤醒时间计算和队列调度。保留范围查询和资源共享。尚未实机验证，建议仅用于存档副本。"),

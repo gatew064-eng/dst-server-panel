@@ -19,6 +19,12 @@ v1.4.1 起，面板优先通过 GitHub 正式版 API 查询版本和校验信息
 
 v1.4.0 的网页更新需要直连 GitHub。云主机无法直连时，先保存世界、停止全部房间并备份，运行 `sudo campfire stop`，再按[镜像安装说明](CONNECT.md)部署。网页更新保留原来的终端管理命令，旧版用户可在 `/etc/campfire/mirror` 设置优先线路。
 
+### 更新到 3.2.1
+
+1. 保存世界和草稿，备份后停止全部房间，等正在执行的维护结束。到「更新中心 → 营火管理面板」检查更新并安装 v3.2.1。重连后核对版本、房间、模组和原引擎。
+2. 本次面板升级保留原引擎。要试用新引擎，请在存档副本的「StarveJIT 引擎 → 历史版本与开发预览」选择「营火版 · 双世界优化预览 3.2.1」。保存启动后分别核对地面和洞穴的加载回执、资源共享和运行质量。[查看实测与限制](Campfire-3.2.1-comparison.md)。
+3. 如需回退，保存并停止房间，选回营火 3.2.0、上游版或官方原版并保存。若还要回退面板，请先确认所选引擎受目标版本支持。回退程序不会回滚存档。
+
 ### 更新到 3.2.0
 
 1. 保存草稿和世界，创建备份，停止全部房间，等维护结束。在「更新中心 → 营火管理面板」中检查到 v3.2.0 后，点击「一键更新」。重连后确认版本、房间列表和原引擎。
@@ -93,7 +99,7 @@ v1.4.0 的网页更新需要直连 GitHub。云主机无法直连时，先保存
 面板内更新会获得 SteamCMD 下载模式和证书热加载功能。要安装新的系统命令和 systemd 服务配置，请先保存并停止所有房间，确认没有下载或其他维护任务后，在托管版服务器执行以下命令。它也适用于直接从 v1.4.1 升级。
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v3.2.0/install.sh | bash -s -- --mirror https://gh-proxy.com --upgrade
+curl -fsSL https://cdn.jsdelivr.net/gh/gatew064-eng/dst-server-panel@v3.2.1/install.sh | bash -s -- --mirror https://gh-proxy.com --upgrade
 ```
 
 成功后运行 `sudo campfire doctor`。公网证书由服务器管理员按[部署说明](CONNECT.md)申请，面板不会自动开放端口或代为同意证书服务条款。

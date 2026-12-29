@@ -94,6 +94,7 @@ fn build_previous_engines() {
     for version in [
         "1.2.12", "2.3.0", "2.6.7", "3.0.0", "3.1.0", "3.1.1", "3.1.2", "3.1.3", "3.1.4",
         "3.1.5", "3.1.6", "3.1.7", "3.1.8", "3.1.9", "3.1.10", "3.1.11", "3.1.12", "3.2.0",
+        "3.2.1",
     ] {
         // The three early Campfire VMs use the upstream loader.
         let files: &[&str] = match version {

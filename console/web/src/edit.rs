@@ -1114,6 +1114,7 @@ pub fn click(act: &str, id: &str) {
                             | "campfire-nursery"
                             | "campfire-bridge"
                             | "campfire-release320"
+                            | "campfire-preview321"
                     )
                     || (s.summary.lab && id.starts_with("campfire"))
                 {
@@ -1125,7 +1126,9 @@ pub fn click(act: &str, id: &str) {
                     GameEngine::StarveJit
                 };
                 let enhanced = id.starts_with("campfire");
-                let release320 = id == "campfire-release320";
+                let preview321 = id == "campfire-preview321";
+                // A rollback to 3.2.0 can use its bundled release slot.
+                let release320 = preview321 || id == "campfire-release320";
                 let bridge = id == "campfire-bridge";
                 let nursery = bridge || id == "campfire-nursery";
                 let timer = nursery || id == "campfire-timer";
@@ -1160,6 +1163,7 @@ pub fn click(act: &str, id: &str) {
                     || s.room.campfire_nursery != nursery
                     || s.room.campfire_bridge != bridge
                     || s.room.campfire_release320 != release320
+                    || s.room.campfire_preview321 != preview321
                 {
                     s.room.campfire_preview = preview;
                     s.room.campfire_memory = memory;
@@ -1177,6 +1181,7 @@ pub fn click(act: &str, id: &str) {
                     s.room.campfire_nursery = nursery;
                     s.room.campfire_bridge = bridge;
                     s.room.campfire_release320 = release320;
+                    s.room.campfire_preview321 = preview321;
                     s.room.engine = next;
                     s.room.campfire_vm = enhanced;
                     s.dirty = s.creating || !s.summary.rooms.iter().any(|old| old == &s.room);
@@ -1382,6 +1387,7 @@ pub fn click(act: &str, id: &str) {
                     CampfireBuild::Nursery => "engine/repair-campfire-nursery",
                     CampfireBuild::Bridge => "engine/repair-campfire-bridge",
                     CampfireBuild::Release320 => "engine/repair-campfire-release320",
+                    CampfireBuild::Preview321 => "engine/repair-campfire-preview321",
                     CampfireBuild::Base => "engine/repair-campfire",
                 };
                 let package: Package = send(route, &Action::named("repair")).await?;
@@ -1402,6 +1408,7 @@ pub fn click(act: &str, id: &str) {
                     CampfireBuild::Nursery => s.summary.campfire_nursery = package,
                     CampfireBuild::Bridge => s.summary.campfire_bridge = package,
                     CampfireBuild::Release320 => s.summary.campfire_release320 = package,
+                    CampfireBuild::Preview321 => s.summary.campfire_preview321 = package,
                     CampfireBuild::Base => s.summary.campfire = package,
                 });
                 Ok("已校验并恢复营火版运行库，上游版保持不变".into())

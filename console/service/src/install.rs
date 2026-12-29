@@ -171,6 +171,11 @@ const RELEASE320_LOADER: &[u8] =
     previous_library!(camp_core::campfire_release320_version!(), "libstarvejit_dst.so");
 const RELEASE320_RESOURCES: &[u8] =
     paired_library!(camp_core::campfire_release320_version!(), "libcamp_resources.so");
+const PREVIEW321: &[u8] = previous_library!(camp_core::campfire_preview321_version!(), "libstarvejit.so");
+const PREVIEW321_LOADER: &[u8] =
+    previous_library!(camp_core::campfire_preview321_version!(), "libstarvejit_dst.so");
+const PREVIEW321_RESOURCES: &[u8] =
+    paired_library!(camp_core::campfire_preview321_version!(), "libcamp_resources.so");
 const BASE: &[u8] = previous_library!(camp_core::campfire_base_version!(), "libstarvejit.so");
 const MEMORY: &[u8] = previous_library!(camp_core::campfire_memory_version!(), "libstarvejit.so");
 const RESOURCES: &[u8] = include_bytes!(concat!(
@@ -290,6 +295,7 @@ impl Layout {
             CampfireBuild::Nursery => (NURSERY, NURSERY_LOADER, catalog::NURSERY_LOADER),
             CampfireBuild::Bridge => (BRIDGE, BRIDGE_LOADER, catalog::BRIDGE_LOADER),
             CampfireBuild::Release320 => (RELEASE320, RELEASE320_LOADER, catalog::RELEASE320_LOADER),
+            CampfireBuild::Preview321 => (PREVIEW321, PREVIEW321_LOADER, catalog::PREVIEW321_LOADER),
         };
         self.write_pair(self.root.join(dir), [loader, image], [signature, lib])
     }
@@ -301,7 +307,9 @@ impl Layout {
         let vm = checked_image(images[1], libs[1])?;
         let images = [loader.as_ref(), vm.as_ref()];
         if let Some(expected) = catalog::resource_lib(&dir) {
-            let data = if dir.ends_with(catalog::RELEASE320_DIR) {
+            let data = if dir.ends_with(catalog::PREVIEW321_DIR) {
+                PREVIEW321_RESOURCES
+            } else if dir.ends_with(catalog::RELEASE320_DIR) {
                 RELEASE320_RESOURCES
             } else if dir.ends_with(catalog::BRIDGE_DIR) {
                 BRIDGE_RESOURCES
@@ -354,7 +362,7 @@ impl Layout {
     pub(crate) fn package_image(&self, build: Option<CampfireBuild>) -> Package {
         self.check_image(build, &mut None, false)
     }
-    pub(crate) fn packages(&self) -> [Package; 18] {
+    pub(crate) fn packages(&self) -> [Package; 19] {
         // One snapshot per UI request. Never carry the executable digest
         // across requests or into the launch check of either world.
         let mut game = None;
@@ -377,6 +385,7 @@ impl Layout {
             Some(CampfireBuild::Nursery),
             Some(CampfireBuild::Bridge),
             Some(CampfireBuild::Release320),
+            Some(CampfireBuild::Preview321),
         ]
         .map(|choice| self.check_image(choice, &mut game, true))
     }
@@ -490,6 +499,14 @@ mod tests {
         layout.prepare_campfire(old).unwrap();
         assert!(!layout.check_image(Some(old), &mut None, true).installed);
         assert!(!layout.package_image(Some(old)).installed);
+        let trial = CampfireBuild::Preview321;
+        let preview = root.join(catalog::PREVIEW321_DIR);
+        assert!(layout.check_image(Some(trial), &mut None, true).deferred);
+        assert!(!preview.exists());
+        layout.prepare_campfire(trial).unwrap();
+        assert!(layout.package_image(Some(trial)).installed);
+        storage::store(&preview.join(catalog::RESOURCE_FILE), RELEASE320_RESOURCES).unwrap();
+        assert!(!layout.package_image(Some(trial)).installed);
         assert!(!root.join(catalog::RELEASE320_DIR).exists());
         fs::remove_dir_all(root).unwrap();
     }
@@ -881,6 +898,29 @@ mod tests {
         assert_eq!(catalog::resource_lib(path), Some(catalog::SIMULATION_RESOURCE));
         assert_ne!(release320.libs[1], bridge.libs[1]);
         assert!(checked_image(BRIDGE, catalog::RELEASE320_LIB).is_err());
+        r.campfire_preview321 = true;
+        let mut saved = serde_json::to_value(&r).unwrap();
+        let trial: Room = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(trial.campfire_build(), Some(CampfireBuild::Preview321));
+        assert!(trial.supports_resource_sharing());
+        summary.campfire_preview321.version = CAMPFIRE_PREVIEW321_VERSION.into();
+        assert_eq!(summary.package_for(&trial).version, "3.2.1");
+        saved.as_object_mut().unwrap().remove("campfire_preview321");
+        let old: Room = serde_json::from_value(saved).unwrap();
+        assert_eq!(old.campfire_build(), Some(CampfireBuild::Release320));
+        let path = std::path::Path::new(catalog::PREVIEW321_DIR);
+        let preview = catalog::manifest(path).unwrap();
+        assert_eq!(preview.games, upstream.games);
+        assert_eq!(catalog::resource_lib(path), Some(catalog::PREVIEW321_RESOURCE));
+        assert!(checked_image(PREVIEW321_RESOURCES, catalog::PREVIEW321_RESOURCE).is_ok());
+        assert!(checked_image(RELEASE320_RESOURCES, catalog::PREVIEW321_RESOURCE).is_err());
+        for (i, data) in [PREVIEW321_LOADER, PREVIEW321].into_iter().enumerate() {
+            let (size, hash) = &preview.libs[i];
+            let raw = checked_image(data, (*size, hash)).unwrap();
+            assert!(raw.starts_with(b"\x7fELF"));
+            assert_ne!(preview.libs[i], release320.libs[i]);
+        }
+        r.campfire_preview321 = false;
         r.campfire_release320 = false;
         for (data, spec) in IMAGE.into_iter().zip(catalog::LIBS) {
             let lib = checked_image(data, spec).unwrap();

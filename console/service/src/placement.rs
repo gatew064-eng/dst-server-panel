@@ -64,6 +64,9 @@ pub struct Placement {
     last_sample: Option<u64>,
     rearm: u64,
     audit: u64,
+    wait_before: [f64; 2],
+    wait_since: Option<u64>,
+    pressure_backoff: u64,
 }
 impl Placement {
     // Never restore a reaped PID or overwrite a newer operator affinity.
@@ -145,12 +148,37 @@ impl Placement {
         }
         if let Some(loads) = auto {
             if previous.is_some_and(|prev| at.saturating_sub(prev) > 6) {
+                self.wait_since = None;
                 self.since = None;
             }
             let low = loads[0].main.min(loads[1].main);
             let sum = loads[0].main + loads[1].main;
             let wait = loads[0].queued.max(loads[1].queued);
             let pinned = self.original.is_some();
+            // A busy cloud vCPU can become the bottleneck after placement.
+            // Compare each leader to its own runnable wait, never TCP ping,
+            // callback gaps, or a short CPU spike. Manual pinning is excluded.
+            let worse = pinned && loads.iter().enumerate().any(|(i, l)| {
+                l.main >= 12. && l.queued >= 8. && l.queued >= self.wait_before[i] + 5.
+            });
+            if worse {
+                if at.saturating_sub(*self.wait_since.get_or_insert(at)) >= 6 {
+                    self.wait_since = None;
+                    self.since = None;
+                    if !self.restore(os, ids) {
+                        self.disabled = true;
+                        return Some("自动分核解除失败，请检查 CPU 亲和性".into());
+                    }
+                    self.pressure_backoff = (self.pressure_backoff * 2).clamp(90, 600);
+                    self.rearm = at.saturating_add(self.pressure_backoff);
+                    return Some(format!(
+                        "自动 · 分核后主线程排队增加，已恢复系统调度，{} 秒内不再分核",
+                        self.pressure_backoff
+                    ));
+                }
+            } else {
+                self.wait_since = None;
+            }
             // Require sustained demand from both worlds, or clear queue
             // pressure, before reducing the scheduler's freedom to migrate.
             let transition = if pinned {
@@ -214,6 +242,8 @@ impl Placement {
             );
         }
         self.disabled = false;
+        self.wait_before = auto.map(|v| v.map(|l| l.queued)).unwrap_or_default();
+        self.wait_since = None;
         self.audit = at + 30;
         let mode = if auto.is_some() { "自动" } else { "固定" };
         Some(format!(
@@ -260,6 +290,28 @@ mod tests {
             .is_none());
         placement.update(&mut os, [1, 0], false, 2, None, 4);
         assert_eq!(os.masks, [vec![3, 5], vec![5]]);
+    }
+    #[test]
+    fn auto_releases_if_one_world_queues_after_pinning() {
+        let mut p = Placement::default();
+        let both = [vec![3, 5], vec![3, 5]];
+        let mut os = Fake { masks: both.clone(), fail: false };
+        let mut load = [Load { main: 52., queued: 1., ..Load::default() }; 2];
+        for at in [0, 2, 4, 6] {
+            p.update(&mut os, [1, 2], true, 2, Some(load), at);
+        }
+        load[1].queued = 12.;
+        for at in [8, 10, 12] {
+            p.update(&mut os, [1, 2], true, 2, Some(load), at);
+        }
+        assert_eq!(os.masks, [vec![3], vec![5]]);
+        let note = p.update(&mut os, [1, 2], true, 2, Some(load), 14).unwrap();
+        assert!(note.contains("排队增加"));
+        assert_eq!(os.masks, both);
+        for at in (16..100).step_by(2) {
+            p.update(&mut os, [1, 2], true, 2, Some(load), at);
+        }
+        assert_eq!(os.masks, both);
     }
     #[test]
     fn auto_places_sustained_demand_and_releases_without_oscillation() {
