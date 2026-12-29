@@ -134,7 +134,8 @@ fn observe(s: &mut Shard, line: &str, build: &str) {
                         if let Ok(kib) = n.parse::<u32>() {
                             s.resource_saved_kib = Some(kib);
                         }
-                    } else if let Some(n) = receipt.strip_prefix("resource archive exact records ") {
+                    } else if let Some(n) = receipt.strip_prefix("resource archive exact records ")
+                    {
                         if let Ok(records) = n.parse::<u32>() {
                             s.resource_archive_records = Some(records);
                         }
@@ -202,8 +203,16 @@ fn native_receipts_are_optional_and_independent_of_jit() {
     observe(&mut s, "[camp-native] resource archive role 1", "768999");
     assert!(!s.resource_received);
     observe(&mut s, "[camp-native] resource archive role 2", "768999");
-    observe(&mut s, "[camp-native] resource archive exact records 52", "768999");
-    observe(&mut s, "[camp-native] resource archive exact records -1", "768999");
+    observe(
+        &mut s,
+        "[camp-native] resource archive exact records 52",
+        "768999",
+    );
+    observe(
+        &mut s,
+        "[camp-native] resource archive exact records -1",
+        "768999",
+    );
     assert!(s.resource_received);
     assert_eq!(s.resource_archive_records, Some(52));
     assert_eq!(s.resource_saved_kib, Some(512));
@@ -217,7 +226,17 @@ fn mapped_campfire(pid: u32, dir: &std::path::Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     if !matches!(
         dir.file_name().and_then(|p| p.to_str()),
-        Some(catalog::CAMPFIRE_DIR | catalog::BASE_DIR | catalog::MEMORY_DIR)
+        Some(
+            catalog::CAMPFIRE_DIR
+                | catalog::BASE_DIR
+                | catalog::MEMORY_DIR
+                | catalog::SIMULATION_DIR
+                | catalog::QUERY_DIR
+                | catalog::SCENE_DIR
+                | catalog::MOTION_DIR
+                | catalog::HUNT_DIR
+                | catalog::FLOW_DIR
+        )
     ) {
         return false;
     }
@@ -572,8 +591,9 @@ impl<'a> Engine<'a> {
         let read = File::open(&path)?;
         let mut cmd = p.game_command(self.room.engine, &self.state.version)?;
         resources::tune(&mut cmd, self.state.tuning);
-        let resource_requested = resources::native_resources(self.room, p.guest, &self.state.version)
-            && p.sj_dir.file_name().and_then(|n| n.to_str()) == Some(catalog::MEMORY_DIR);
+        let resource_requested =
+            resources::native_resources(self.room, p.guest, &self.state.version)
+                && catalog::resource_lib(&p.sj_dir).is_some();
         if resource_requested {
             // game_command verified both files and the exact executable.
             let preload = std::env::join_paths([
@@ -583,7 +603,10 @@ impl<'a> Engine<'a> {
             cmd.env("LD_PRELOAD", preload).env("DST_RUST_NATIVE", "1");
             if self.cave_wanted {
                 let side = if i == 0 { 'M' } else { 'C' };
-                cmd.env("DST_RUST_PEER", format!("{side}{:016x}", self.resource_pair));
+                cmd.env(
+                    "DST_RUST_PEER",
+                    format!("{side}{:016x}", self.resource_pair),
+                );
             }
         }
         if let Some(workers) = resources::physics_team(self.room, p.guest, self.state.cpus) {

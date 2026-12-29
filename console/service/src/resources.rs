@@ -73,7 +73,7 @@ pub fn tune(cmd: &mut std::process::Command, policy: Tuning) {
 // iterations, max substeps, sim speed or the CPU affinity policy.
 #[cfg(any(target_os = "linux", test))]
 pub fn physics_team(room: &Room, guest: bool, cpus: u32) -> Option<u32> {
-    if guest || room.campfire_build() != Some(camp_core::CampfireBuild::Memory) {
+    if guest || !room.supports_resource_sharing() {
         return None;
     }
     let worlds = if room.caves { 2 } else { 1 };
@@ -97,7 +97,7 @@ pub fn sample_period(paused: bool, starting: bool) -> u64 {
 #[cfg(any(target_os = "linux", test))]
 pub fn native_resources(room: &Room, guest: bool, build: &str) -> bool {
     build == "768999"
-        && room.campfire_build() == Some(camp_core::CampfireBuild::Memory)
+        && room.supports_resource_sharing()
         && matches!(profile(room, guest), Tuning::Compact | Tuning::Combined)
 }
 

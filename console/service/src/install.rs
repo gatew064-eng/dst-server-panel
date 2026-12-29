@@ -1,9 +1,8 @@
-//! The loader and all three VM images are embedded in the manager. Repair never
+//! Bundled loaders, VMs and optional resource libraries. Repair never
 //! downloads executable content or touches the official server directory.
 use crate::{catalog, storage, Any, Layout};
 use camp_core::*;
-use sha2::{Digest, Sha256};
-use std::{fs, path::PathBuf};
+use std::{borrow::Cow, fs, io::Read, path::PathBuf};
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 struct Selection {
     active: String,
@@ -19,6 +18,75 @@ const BASE: &[u8] = include_bytes!(concat!(
     camp_core::campfire_base_version!(),
     "/libstarvejit.so"
 ));
+macro_rules! paired_library {
+    ($version:expr, $name:literal) => {
+        include_bytes!(concat!("../../../engines/Campfire-", $version, "/", $name))
+    };
+}
+macro_rules! previous_library {
+    ($version:expr, $name:literal) => {
+        include_bytes!(concat!(env!("OUT_DIR"), "/", $version, "-", $name, ".gz"))
+    };
+}
+
+// Return exactly the bytes whose size and digest the manifest allows.
+// Validate the entire pair before the first write. The buffers are
+// temporary and never retained while serving pages or running rooms.
+fn checked_image<'a>(src: &'a [u8], (size, digest): (u64, &str)) -> Any<Cow<'a, [u8]>> {
+    let bytes = if src.starts_with(b"\x1f\x8b") {
+        if !(1..=32 << 20).contains(&size) {
+            return Err("内嵌运行库大小无效".into());
+        }
+        let mut decoder = flate2::bufread::GzDecoder::new(src);
+        let mut buf = Vec::with_capacity(size as usize + 1);
+        decoder.by_ref().take(size + 1).read_to_end(&mut buf)?;
+        if !decoder.get_ref().is_empty() {
+            return Err("内嵌运行库压缩数据异常".into());
+        }
+        Cow::Owned(buf)
+    } else {
+        Cow::Borrowed(src)
+    };
+    if bytes.len() as u64 != size || catalog::hash(&bytes) != digest {
+        return Err("内嵌 StarveJIT 文件校验失败，请重新获取管理器".into());
+    }
+    Ok(bytes)
+}
+const SIMULATION: &[u8] =
+    previous_library!(camp_core::campfire_simulation_version!(), "libstarvejit.so");
+const SIMULATION_LOADER: &[u8] = previous_library!(
+    camp_core::campfire_simulation_version!(),
+    "libstarvejit_dst.so"
+);
+const SIMULATION_RESOURCES: &[u8] = paired_library!(
+    camp_core::campfire_simulation_version!(),
+    "libcamp_resources.so"
+);
+const QUERY: &[u8] = previous_library!(camp_core::campfire_query_version!(), "libstarvejit.so");
+const QUERY_LOADER: &[u8] =
+    previous_library!(camp_core::campfire_query_version!(), "libstarvejit_dst.so");
+const QUERY_RESOURCES: &[u8] =
+    paired_library!(camp_core::campfire_query_version!(), "libcamp_resources.so");
+const SCENE: &[u8] = previous_library!(camp_core::campfire_scene_version!(), "libstarvejit.so");
+const SCENE_LOADER: &[u8] =
+    previous_library!(camp_core::campfire_scene_version!(), "libstarvejit_dst.so");
+const SCENE_RESOURCES: &[u8] =
+    paired_library!(camp_core::campfire_scene_version!(), "libcamp_resources.so");
+const MOTION: &[u8] = previous_library!(camp_core::campfire_motion_version!(), "libstarvejit.so");
+const MOTION_LOADER: &[u8] =
+    previous_library!(camp_core::campfire_motion_version!(), "libstarvejit_dst.so");
+const MOTION_RESOURCES: &[u8] =
+    paired_library!(camp_core::campfire_motion_version!(), "libcamp_resources.so");
+const HUNT: &[u8] = previous_library!(camp_core::campfire_hunt_version!(), "libstarvejit.so");
+const HUNT_LOADER: &[u8] =
+    previous_library!(camp_core::campfire_hunt_version!(), "libstarvejit_dst.so");
+const HUNT_RESOURCES: &[u8] =
+    paired_library!(camp_core::campfire_hunt_version!(), "libcamp_resources.so");
+const FLOW: &[u8] = paired_library!(camp_core::campfire_flow_version!(), "libstarvejit.so");
+const FLOW_LOADER: &[u8] =
+    paired_library!(camp_core::campfire_flow_version!(), "libstarvejit_dst.so");
+const FLOW_RESOURCES: &[u8] =
+    paired_library!(camp_core::campfire_flow_version!(), "libcamp_resources.so");
 const MEMORY: &[u8] = include_bytes!(concat!(
     "../../../engines/Campfire-",
     camp_core::campfire_memory_version!(),
@@ -110,31 +178,48 @@ impl Layout {
             return Err("营火版仅支持原生 Linux x86-64 专服".into());
         }
         let (dir, lib) = catalog::bundled(build);
-        let image = match build {
-            CampfireBuild::Base => BASE,
-            CampfireBuild::Preview => CAMPFIRE,
-            CampfireBuild::Memory => MEMORY,
+        let (image, loader, signature) = match build {
+            CampfireBuild::Base => (BASE, IMAGE[0], catalog::LIBS[0]),
+            CampfireBuild::Preview => (CAMPFIRE, IMAGE[0], catalog::LIBS[0]),
+            CampfireBuild::Memory => (MEMORY, IMAGE[0], catalog::LIBS[0]),
+            CampfireBuild::Simulation => {
+                (SIMULATION, SIMULATION_LOADER, catalog::SIMULATION_LOADER)
+            }
+            CampfireBuild::Query => (QUERY, QUERY_LOADER, catalog::QUERY_LOADER),
+            CampfireBuild::Scene => (SCENE, SCENE_LOADER, catalog::SCENE_LOADER),
+            CampfireBuild::Motion => (MOTION, MOTION_LOADER, catalog::MOTION_LOADER),
+            CampfireBuild::Hunt => (HUNT, HUNT_LOADER, catalog::HUNT_LOADER),
+            CampfireBuild::Flow => (FLOW, FLOW_LOADER, catalog::FLOW_LOADER),
         };
-        self.write_pair(
-            self.root.join(dir),
-            [IMAGE[0], image],
-            [catalog::LIBS[0], lib],
-        )
+        self.write_pair(self.root.join(dir), [loader, image], [signature, lib])
     }
     fn write_pair(&self, dir: PathBuf, images: [&[u8]; 2], libs: [(u64, &str); 2]) -> Any<()> {
         if dir.is_symlink() {
             return Err("引擎目录不能是符号链接".into());
         }
-        for (data, (n, expected)) in images.into_iter().zip(libs) {
-            if data.len() as u64 != n || format!("{:x}", Sha256::digest(data)) != expected {
-                return Err("内嵌 StarveJIT 文件校验失败，请重新获取管理器".into());
-            }
-        }
-        if dir.file_name().and_then(|n| n.to_str()) == Some(catalog::MEMORY_DIR) {
-            if (RESOURCES.len() as u64, catalog::hash(RESOURCES).as_str()) != catalog::RESOURCE_LIB {
+        let loader = checked_image(images[0], libs[0])?;
+        let vm = checked_image(images[1], libs[1])?;
+        let images = [loader.as_ref(), vm.as_ref()];
+        if let Some(expected) = catalog::resource_lib(&dir) {
+            let data = if dir.ends_with(catalog::FLOW_DIR) {
+                FLOW_RESOURCES
+            } else if dir.ends_with(catalog::HUNT_DIR) {
+                HUNT_RESOURCES
+            } else if dir.ends_with(catalog::MOTION_DIR) {
+                MOTION_RESOURCES
+            } else if dir.ends_with(catalog::SCENE_DIR) {
+                SCENE_RESOURCES
+            } else if dir.ends_with(catalog::QUERY_DIR) {
+                QUERY_RESOURCES
+            } else if dir.ends_with(catalog::SIMULATION_DIR) {
+                SIMULATION_RESOURCES
+            } else {
+                RESOURCES
+            };
+            if (data.len() as u64, catalog::hash(data).as_str()) != expected {
                 return Err("营火原生资源库内嵌文件校验失败".into());
             }
-            storage::store(&dir.join(catalog::RESOURCE_FILE), RESOURCES)?;
+            storage::store(&dir.join(catalog::RESOURCE_FILE), data)?;
         }
         for (name, bytes) in SJ_LIBS.into_iter().zip(images) {
             storage::store(&dir.join(name), bytes)?;
@@ -153,16 +238,22 @@ impl Layout {
     pub(crate) fn package_image(&self, build: Option<CampfireBuild>) -> Package {
         self.check_image(build, &mut None)
     }
-    pub(crate) fn packages(&self) -> (Package, Package, Package, Package) {
+    pub(crate) fn packages(&self) -> [Package; 10] {
         // One snapshot per UI request. Never carry the executable digest
         // across requests or into the launch check of either world.
         let mut game = None;
-        (
+        [
             self.check_image(None, &mut game),
             self.check_image(Some(CampfireBuild::Base), &mut game),
             self.check_image(Some(CampfireBuild::Preview), &mut game),
             self.check_image(Some(CampfireBuild::Memory), &mut game),
-        )
+            self.check_image(Some(CampfireBuild::Simulation), &mut game),
+            self.check_image(Some(CampfireBuild::Query), &mut game),
+            self.check_image(Some(CampfireBuild::Scene), &mut game),
+            self.check_image(Some(CampfireBuild::Motion), &mut game),
+            self.check_image(Some(CampfireBuild::Hunt), &mut game),
+            self.check_image(Some(CampfireBuild::Flow), &mut game),
+        ]
     }
     fn check_image(
         &self,
@@ -276,14 +367,18 @@ mod tests {
         assert_eq!(summary.package_for(&preview).version, CAMPFIRE_VM_VERSION);
         let old: Room = serde_json::from_str(
             r#"{"id":10,"engine":"starvejit","campfire_vm":true,"campfire_preview":true}"#,
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(old.campfire_build(), Some(CampfireBuild::Preview));
         assert_eq!(old.campfire_build().unwrap().version(), "2.6.7");
         r.campfire_memory = true;
         let memory: Room = serde_json::from_value(serde_json::to_value(&r).unwrap()).unwrap();
         assert_eq!(memory.campfire_build(), Some(CampfireBuild::Memory));
         summary.campfire_memory.version = CAMPFIRE_MEMORY_VERSION.into();
-        assert_eq!(summary.package_for(&memory).version, CAMPFIRE_MEMORY_VERSION);
+        assert_eq!(
+            summary.package_for(&memory).version,
+            CAMPFIRE_MEMORY_VERSION
+        );
         let (dir, lib) = catalog::bundled(CampfireBuild::Memory);
         assert_eq!(dir, format!("campfire-{CAMPFIRE_MEMORY_VERSION}"));
         assert_eq!(lib.0, MEMORY.len() as u64);
@@ -294,6 +389,142 @@ mod tests {
         assert_eq!(manifest.libs[0], upstream.libs[0]);
         assert_eq!(manifest.games, upstream.games);
         assert_eq!(manifest.libs[1], (lib.0, lib.1.into()));
+        r.campfire_simulation = true;
+        let mut json = serde_json::to_value(&r).unwrap();
+        let scene: Room = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(scene.campfire_build(), Some(CampfireBuild::Simulation));
+        assert!(scene.supports_resource_sharing());
+        json.as_object_mut().unwrap().remove("campfire_simulation");
+        let old: Room = serde_json::from_value(json).unwrap();
+        assert_eq!(old.campfire_build(), Some(CampfireBuild::Memory));
+        let path = std::path::Path::new(catalog::SIMULATION_DIR);
+        let files = catalog::manifest(path).unwrap();
+        assert_eq!(files.games, upstream.games);
+        for (i, data) in [SIMULATION_LOADER, SIMULATION].into_iter().enumerate() {
+            let (size, hash) = &files.libs[i];
+            let raw = checked_image(data, (*size, hash)).unwrap();
+            assert!(matches!(raw, Cow::Owned(_)));
+            assert!(raw.starts_with(b"\x7fELF"));
+        }
+        let (len, hash) = catalog::resource_lib(path).unwrap();
+        assert_eq!(len, SIMULATION_RESOURCES.len() as u64);
+        assert_eq!(hash, catalog::hash(SIMULATION_RESOURCES));
+        assert_ne!(files.libs[0], upstream.libs[0]);
+
+        r.campfire_query = true;
+        let mut saved = serde_json::to_value(&r).unwrap();
+        let query: Room = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(query.campfire_build(), Some(CampfireBuild::Query));
+        assert!(query.supports_resource_sharing());
+        summary.campfire_query.version = CAMPFIRE_QUERY_VERSION.into();
+        assert_eq!(summary.package_for(&query).version, "3.1.1");
+        saved.as_object_mut().unwrap().remove("campfire_query");
+        let previous: Room = serde_json::from_value(saved).unwrap();
+        assert_eq!(previous.campfire_build(), Some(CampfireBuild::Simulation));
+        let path = std::path::Path::new(catalog::QUERY_DIR);
+        let paired = catalog::manifest(path).unwrap();
+        assert_eq!(paired.games, upstream.games);
+        assert_ne!(paired.libs[0], files.libs[0]);
+        for (i, data) in [QUERY_LOADER, QUERY].into_iter().enumerate() {
+            let (size, hash) = &paired.libs[i];
+            let raw = checked_image(data, (*size, hash)).unwrap();
+            assert!(matches!(raw, Cow::Owned(_)));
+            assert!(raw.starts_with(b"\x7fELF"));
+        }
+        let (len, hash) = catalog::resource_lib(path).unwrap();
+        assert_eq!(len, QUERY_RESOURCES.len() as u64);
+        assert_eq!(hash, catalog::hash(QUERY_RESOURCES));
+
+        r.campfire_scene = true;
+        let mut saved = serde_json::to_value(&r).unwrap();
+        assert_eq!(r.campfire_build(), Some(CampfireBuild::Scene));
+        assert!(r.supports_resource_sharing());
+        summary.campfire_scene.version = CAMPFIRE_SCENE_VERSION.into();
+        assert_eq!(summary.package_for(&r).version, "3.1.2");
+        saved.as_object_mut().unwrap().remove("campfire_scene");
+        let old: Room = serde_json::from_value(saved).unwrap();
+        assert_eq!(old.campfire_build(), Some(CampfireBuild::Query));
+        let path = std::path::Path::new(catalog::SCENE_DIR);
+        let scene = catalog::manifest(path).unwrap();
+        assert_eq!(scene.games, upstream.games);
+        assert_ne!(scene.libs[0], paired.libs[0]);
+        for (i, data) in [SCENE_LOADER, SCENE].into_iter().enumerate() {
+            let (size, hash) = &scene.libs[i];
+            let raw = checked_image(data, (*size, hash)).unwrap();
+            assert!(matches!(raw, Cow::Owned(_)));
+            assert!(raw.starts_with(b"\x7fELF"));
+        }
+        assert_eq!(SCENE_RESOURCES, QUERY_RESOURCES);
+        assert_eq!(catalog::resource_lib(path), Some(catalog::SIMULATION_RESOURCE));
+
+        r.campfire_motion = true;
+        let mut saved = serde_json::to_value(&r).unwrap();
+        let restored: Room = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(restored.campfire_build(), Some(CampfireBuild::Motion));
+        assert!(restored.supports_resource_sharing());
+        summary.campfire_motion.version = CAMPFIRE_MOTION_VERSION.into();
+        assert_eq!(summary.package_for(&restored).version, "3.1.3");
+        saved.as_object_mut().unwrap().remove("campfire_motion");
+        let old: Room = serde_json::from_value(saved).unwrap();
+        assert_eq!(old.campfire_build(), Some(CampfireBuild::Scene));
+        let path = std::path::Path::new(catalog::MOTION_DIR);
+        let motion = catalog::manifest(path).unwrap();
+        assert_eq!(motion.games, upstream.games);
+        assert_ne!(motion.libs[0], scene.libs[0]);
+        for (i, data) in [MOTION_LOADER, MOTION].into_iter().enumerate() {
+            let (size, hash) = &motion.libs[i];
+            let raw = checked_image(data, (*size, hash)).unwrap();
+            assert!(matches!(raw, Cow::Owned(_)));
+            assert!(raw.starts_with(b"\x7fELF"));
+        }
+        assert_eq!(MOTION_RESOURCES, SCENE_RESOURCES);
+        assert_eq!(catalog::resource_lib(path), Some(catalog::SIMULATION_RESOURCE));
+        r.campfire_hunt = true;
+        let mut saved = serde_json::to_value(&r).unwrap();
+        let restored: Room = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(restored.campfire_build(), Some(CampfireBuild::Hunt));
+        assert!(restored.supports_resource_sharing());
+        summary.campfire_hunt.version = CAMPFIRE_HUNT_VERSION.into();
+        assert_eq!(summary.package_for(&restored).version, "3.1.4");
+        saved.as_object_mut().unwrap().remove("campfire_hunt");
+        let old: Room = serde_json::from_value(saved).unwrap();
+        assert_eq!(old.campfire_build(), Some(CampfireBuild::Motion));
+        let path = std::path::Path::new(catalog::HUNT_DIR);
+        let hunt = catalog::manifest(path).unwrap();
+        assert_eq!(hunt.games, upstream.games);
+        assert_ne!(hunt.libs[0], motion.libs[0]);
+        for (i, data) in [HUNT_LOADER, HUNT].into_iter().enumerate() {
+            let (size, hash) = &hunt.libs[i];
+            let raw = checked_image(data, (*size, hash)).unwrap();
+            assert!(matches!(raw, Cow::Owned(_)));
+            assert!(raw.starts_with(b"\x7fELF"));
+        }
+        assert_eq!(HUNT_RESOURCES, MOTION_RESOURCES);
+        assert_eq!(catalog::resource_lib(path), Some(catalog::SIMULATION_RESOURCE));
+        assert!(checked_image(&MOTION[..MOTION.len()-1], catalog::MOTION_LIB).is_err());
+        assert!(checked_image(MOTION, catalog::HUNT_LIB).is_err());
+        r.campfire_flow = true;
+        let mut saved = serde_json::to_value(&r).unwrap();
+        let restored: Room = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(restored.campfire_build(), Some(CampfireBuild::Flow));
+        assert!(restored.supports_resource_sharing());
+        summary.campfire_flow.version = CAMPFIRE_FLOW_VERSION.into();
+        assert_eq!(summary.package_for(&restored).version, "3.1.5");
+        saved.as_object_mut().unwrap().remove("campfire_flow");
+        let old: Room = serde_json::from_value(saved).unwrap();
+        assert_eq!(old.campfire_build(), Some(CampfireBuild::Hunt));
+        let path = std::path::Path::new(catalog::FLOW_DIR);
+        let flow = catalog::manifest(path).unwrap();
+        assert_eq!(flow.games, upstream.games);
+        assert_ne!(flow.libs[0], hunt.libs[0]);
+        for (i, data) in [FLOW_LOADER, FLOW].into_iter().enumerate() {
+            assert_eq!(flow.libs[i], (data.len() as u64, catalog::hash(data)));
+        }
+        assert_eq!(FLOW_RESOURCES, HUNT_RESOURCES);
+        assert_eq!(catalog::resource_lib(path), Some(catalog::SIMULATION_RESOURCE));
+        assert!(checked_image(HUNT, catalog::FLOW_LIB).is_err());
+        r.campfire_simulation = false;
+        assert_eq!(r.campfire_build(), Some(CampfireBuild::Memory));
         r.engine = GameEngine::Stock;
         assert!(r.campfire_build().is_none());
         assert!(!r.uses_campfire());

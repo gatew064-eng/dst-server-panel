@@ -1,0 +1,31 @@
+{
+  "matched": {
+    "libstarvejit.so": "01439c681057ec14fc88498c799775e8101d1ad031c0f1027b6d813129ed698d",
+    "libstarvejit_dst.so": "5ada05bcfd600f9ff64aebcd2b855aed9dfc9c4d818211e38ee54e983c617d5d"
+  },
+  "base": {
+    "libstarvejit.so": "a5a326fce5d5e4b63a7d14ed37698af88517e98c0f0643650a527cada71f354c",
+    "libstarvejit_dst.so": "061a9088468a69150e32b0f99dffe2a69a3f0a558367b9a4caf28421c95abca7",
+    "libcamp_resources.so": "8fc8065fa07bfd521c8c34c089a61a01a9382bebc5912c27d1638c67e637d600"
+  },
+  "revision": {
+    "libstarvejit.so": "f1ea41a61075b88ba4e71486e85c0189b637211e2d8f5d00d4c9d213ff85f2a8",
+    "libstarvejit_dst.so": "1e7dfee151547e15f571141011eaf958ffac268857f4d436d644707a005cb9f5",
+    "libcamp_resources.so": "8fc8065fa07bfd521c8c34c089a61a01a9382bebc5912c27d1638c67e637d600"
+  },
+  "r1": {
+    "libstarvejit.so": "85ce2785953899afd6a30887490e3220824c02b714d6a410a1b491de2af0b67e",
+    "libstarvejit_dst.so": "77ddf1d5abcaba2894f986fa4c9366a3fbfcf30a4e92b45ab1e456a34044d16d",
+    "libcamp_resources.so": "8fc8065fa07bfd521c8c34c089a61a01a9382bebc5912c27d1638c67e637d600"
+  },
+  "first": {
+    "libstarvejit.so": "0a4612ecce136fd30473b0df00d79f184fe0892736c5d480698bb93676f714c8",
+    "libstarvejit_dst.so": "42afbe4376cbb91034f5169444ed5230efc858d22d00c4d2b2dc141dadfb7f87",
+    "libcamp_resources.so": "8fc8065fa07bfd521c8c34c089a61a01a9382bebc5912c27d1638c67e637d600"
+  },
+  "second": {
+    "libstarvejit.so": "f1ea41a61075b88ba4e71486e85c0189b637211e2d8f5d00d4c9d213ff85f2a8",
+    "libstarvejit_dst.so": "e9a3e665a2a28cb9a7558fa7f6229b0f117277b314b2d4658c91ce29c62f4ec5",
+    "libcamp_resources.so": "8fc8065fa07bfd521c8c34c089a61a01a9382bebc5912c27d1638c67e637d600"
+  }
+}

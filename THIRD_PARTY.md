@@ -2,6 +2,8 @@
 
 营火管理台通过独立进程运行用户已安装的官方专服。源码包与运行包均不包括 Klei 专服、Steam、玩家存档、工坊文件或 Ubuntu 虚拟机。房间、分片、模组、备份等管理流程参考 [DMP](https://github.com/miracleEverywhere/dst-management-platform-api)。运行时无需部署 DMP 后端或连接其数据库。
 
+[HyperCore Server 公开说明](https://github.com/wangxu1428/DST-HyperSmooth-240FPS/releases/tag/server-v2.0.0-beta1)提供了候选预筛与空间查询的设计参考。相关代码在营火中独立实现，发行包未包含 HyperCore 二进制。[参考范围和验证记录](docs/HyperCore-query.md)。
+
 ## 云端管理入口
 
 - 云端 HTTPS 由 [tokio-rustls](https://github.com/rustls/tokio-rustls)、[rustls](https://github.com/rustls/rustls)、[ring](https://github.com/briansmith/ring) 和 [hyper](https://github.com/hyperium/hyper) 提供。操作系统的 OpenSSL 命令行用于安装期间的证书生成与检查。
@@ -38,8 +40,10 @@
 
 ### 营火版的修改
 
-营火版复用上表的原始 `libstarvejit_dst.so`。独立的 `libstarvejit.so` 由营火项目从 [StarveJIT 的固定提交](https://github.com/f1sherb0y/StarveJIT/tree/b238f7c615f1eea7d01355f233d0e7856ce90f18/vm) 修改并编译，加入 Rust 辅助函数，调整字段查询、方法 JIT、回收与内存分配。该变体由营火项目独立发布和维护。
+营火版 3.0.0 和更早版本复用上表的原始 `libstarvejit_dst.so`。独立的 `libstarvejit.so` 由营火项目从 [StarveJIT 的固定提交](https://github.com/f1sherb0y/StarveJIT/tree/b238f7c615f1eea7d01355f233d0e7856ce90f18/vm) 修改并编译，加入 Rust 辅助函数，调整字段查询、方法 JIT、回收与内存分配。该变体由营火项目独立发布和维护。
 
+- 营火 3.1.0、3.1.1、3.1.2、3.1.3、3.1.4 和 3.1.5 预览引擎从同一提交重新构建 Linux 加载器和虚拟机，包含营火的 Rust 实现。资源库在六版中相同。各版本目录内的 `engine.patch` 记录相对于上游的完整变动，沿用 StarveJIT、LuaJIT 和资源库的授权声明。[3.1.0 与 3.1.1 运行库 SHA-256](docs/Campfire-3.1.0-libraries.json) · [3.1.2 运行库 SHA-256](docs/Campfire-3.1.2-libraries.json) · [3.1.3 运行库 SHA-256](docs/Campfire-3.1.3-libraries.json) · [3.1.4 运行库 SHA-256](docs/Campfire-3.1.4-libraries.json) · [3.1.5 运行库 SHA-256](docs/Campfire-3.1.5-libraries.json)。
+- [HyperCore Server](https://steamcommunity.com/sharedfiles/filedetails/?id=3843479810) 仅作为性能设计参考。未包含作者的二进制、模组、源代码或素材。
 - 低配优化版 v3.0.0 的 `libstarvejit.so` 共 1,766,552 字节，SHA-256 为 `5b431eaebd2ceb21e9520adf185caa98710724e588a90d42afd00afc83ddee8d`。对应的 `libcamp_resources.so` 共 36,272 字节，SHA-256 为 `a8ad2bcee0efbc71df040a6e3a5553839fca90cf454b5dce5af668c2135222fc`。[补丁与 Rust 源码](https://github.com/gatew064-eng/dst-server-panel/tree/v3.0.0/engines/Campfire-3.0.0)。
 - 资源库通过系统的 `liblz4.so.1` 动态调用 [LZ4](https://github.com/lz4/lz4)。发行包未包含该系统库。
 - 性能版 v2.6.7 的 `libstarvejit.so` 共 1,728,864 字节，SHA-256 为 `b2898bd2f0d4dbb4eeb347b60195817ee133dece15475ad0386b6c394a3453ea`。[补丁与 Rust 源码](https://github.com/gatew064-eng/dst-server-panel/tree/v3.0.0/engines/Campfire-2.6.7)。

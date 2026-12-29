@@ -77,6 +77,25 @@ pub struct Room {
     // panel can still read these rooms and use its own preview image.
     #[serde(default)]
     pub campfire_memory: bool,
+    // Only an explicit opt-in uses the matched 3.1 loader, VM and resources.
+    // Older panels read the existing memory flag and safely select 3.0.
+    #[serde(default)]
+    pub campfire_simulation: bool,
+    // Explicit leaf of the 3.1 choice. Existing simulation rooms stay on 3.1.0.
+    #[serde(default)]
+    pub campfire_query: bool,
+    // 3.1.2 is opt-in. Readers without this field retain the 3.1.1 choice.
+    #[serde(default)]
+    pub campfire_scene: bool,
+    // An older panel reading this room preserves the previous scene selection.
+    #[serde(default)]
+    pub campfire_motion: bool,
+    // Opt in explicitly. Older readers still recognize the 3.1.3 parent.
+    #[serde(default)]
+    pub campfire_hunt: bool,
+    // Missing fields retain the previously selected engine.
+    #[serde(default)]
+    pub campfire_flow: bool,
     // Missing in pre-2.0 rooms. A panel upgrade must not change game policy.
     #[serde(flatten, with = "stored_tuning")]
     pub tuning: Tuning,
@@ -111,6 +130,48 @@ macro_rules! campfire_memory_version {
 }
 pub const CAMPFIRE_MEMORY_VERSION: &str = crate::campfire_memory_version!();
 #[macro_export]
+macro_rules! campfire_simulation_version {
+    () => {
+        "3.1.0"
+    };
+}
+pub const CAMPFIRE_SIMULATION_VERSION: &str = crate::campfire_simulation_version!();
+#[macro_export]
+macro_rules! campfire_query_version {
+    () => {
+        "3.1.1"
+    };
+}
+pub const CAMPFIRE_QUERY_VERSION: &str = crate::campfire_query_version!();
+#[macro_export]
+macro_rules! campfire_scene_version {
+    () => {
+        "3.1.2"
+    };
+}
+pub const CAMPFIRE_SCENE_VERSION: &str = crate::campfire_scene_version!();
+#[macro_export]
+macro_rules! campfire_motion_version {
+    () => {
+        "3.1.3"
+    };
+}
+pub const CAMPFIRE_MOTION_VERSION: &str = crate::campfire_motion_version!();
+#[macro_export]
+macro_rules! campfire_hunt_version {
+    () => {
+        "3.1.4"
+    };
+}
+pub const CAMPFIRE_HUNT_VERSION: &str = crate::campfire_hunt_version!();
+#[macro_export]
+macro_rules! campfire_flow_version {
+    () => {
+        "3.1.5"
+    };
+}
+pub const CAMPFIRE_FLOW_VERSION: &str = crate::campfire_flow_version!();
+#[macro_export]
 macro_rules! campfire_base_version {
     () => {
         "2.3.0"
@@ -123,6 +184,12 @@ pub enum CampfireBuild {
     Base,
     Preview,
     Memory,
+    Simulation,
+    Query,
+    Scene,
+    Motion,
+    Hunt,
+    Flow,
 }
 impl CampfireBuild {
     pub fn version(self) -> &'static str {
@@ -130,6 +197,12 @@ impl CampfireBuild {
             Self::Base => CAMPFIRE_BASE_VERSION,
             Self::Preview => CAMPFIRE_VM_VERSION,
             Self::Memory => CAMPFIRE_MEMORY_VERSION,
+            Self::Simulation => CAMPFIRE_SIMULATION_VERSION,
+            Self::Query => CAMPFIRE_QUERY_VERSION,
+            Self::Scene => CAMPFIRE_SCENE_VERSION,
+            Self::Motion => CAMPFIRE_MOTION_VERSION,
+            Self::Hunt => CAMPFIRE_HUNT_VERSION,
+            Self::Flow => CAMPFIRE_FLOW_VERSION,
         }
     }
 }
@@ -280,13 +353,44 @@ impl Room {
         self.engine == GameEngine::StarveJit && self.campfire_vm
     }
     pub fn campfire_build(&self) -> Option<CampfireBuild> {
-        self.uses_campfire().then_some(if self.campfire_preview && self.campfire_memory {
-            CampfireBuild::Memory
-        } else if self.campfire_preview {
-            CampfireBuild::Preview
-        } else {
-            CampfireBuild::Base
-        })
+        self.uses_campfire()
+            .then_some(if self.campfire_preview && self.campfire_memory {
+                if self.campfire_simulation && self.campfire_query && self.campfire_scene {
+                    if self.campfire_motion && self.campfire_hunt && self.campfire_flow {
+                        CampfireBuild::Flow
+                    } else if self.campfire_motion && self.campfire_hunt {
+                        CampfireBuild::Hunt
+                    } else if self.campfire_motion {
+                        CampfireBuild::Motion
+                    } else {
+                        CampfireBuild::Scene
+                    }
+                } else if self.campfire_simulation && self.campfire_query {
+                    CampfireBuild::Query
+                } else if self.campfire_simulation {
+                    CampfireBuild::Simulation
+                } else {
+                    CampfireBuild::Memory
+                }
+            } else if self.campfire_preview {
+                CampfireBuild::Preview
+            } else {
+                CampfireBuild::Base
+            })
+    }
+    pub fn supports_resource_sharing(&self) -> bool {
+        matches!(
+            self.campfire_build(),
+            Some(
+                CampfireBuild::Memory
+                    | CampfireBuild::Simulation
+                    | CampfireBuild::Query
+                    | CampfireBuild::Scene
+                    | CampfireBuild::Motion
+                    | CampfireBuild::Hunt
+                    | CampfireBuild::Flow
+            )
+        )
     }
     pub fn engine_label(&self) -> &'static str {
         if self.uses_campfire() {
@@ -352,6 +456,12 @@ impl Room {
             campfire_vm: false,
             campfire_preview: false,
             campfire_memory: false,
+            campfire_simulation: false,
+            campfire_query: false,
+            campfire_scene: false,
+            campfire_motion: false,
+            campfire_hunt: false,
+            campfire_flow: false,
             tuning: Tuning::Standard,
             split_threads: false,
             auto_threads: false,
@@ -578,6 +688,18 @@ pub struct Summary {
     pub campfire_preview: Package,
     #[serde(default)]
     pub campfire_memory: Package,
+    #[serde(default)]
+    pub campfire_simulation: Package,
+    #[serde(default)]
+    pub campfire_query: Package,
+    #[serde(default)]
+    pub campfire_scene: Package,
+    #[serde(default)]
+    pub campfire_motion: Package,
+    #[serde(default)]
+    pub campfire_hunt: Package,
+    #[serde(default)]
+    pub campfire_flow: Package,
     pub maintenance: Maintenance,
     pub account: String,
     pub role: String,
@@ -591,6 +713,12 @@ impl Summary {
             Some(CampfireBuild::Base) => &self.campfire,
             Some(CampfireBuild::Preview) => &self.campfire_preview,
             Some(CampfireBuild::Memory) => &self.campfire_memory,
+            Some(CampfireBuild::Simulation) => &self.campfire_simulation,
+            Some(CampfireBuild::Query) => &self.campfire_query,
+            Some(CampfireBuild::Scene) => &self.campfire_scene,
+            Some(CampfireBuild::Motion) => &self.campfire_motion,
+            Some(CampfireBuild::Hunt) => &self.campfire_hunt,
+            Some(CampfireBuild::Flow) => &self.campfire_flow,
             None => &self.package,
         }
     }

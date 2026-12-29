@@ -62,8 +62,8 @@ install -m 755 target/x86_64-unknown-linux-musl/release/dst-console ../bin/dst-c
 
 运行时的 HTTPS 请求调用系统 curl。SteamCMD 还需要 Ubuntu 的 32 位运行库。应用不调用系统包管理器。运行 `./start.sh --prepare` 或运行云端安装脚本时，终端会按需调用 sudo 安装依赖。
 
-- 上游库位于 `../engines/StarveJIT-1.2.12`。三个独立的营火版都沿用原始加载器。公开版旧房间保留[经典版 2.3.0](../engines/Campfire-2.3.0/README.md)，可另选[性能版 2.6.7](../engines/Campfire-2.6.7/README.md) 或[低配优化版 3.0.0](../engines/Campfire-3.0.0/README.md)。可选资源库与 3.0 VM 一并校验。[原生库启用条件](../docs/ENGINE.md)。
-- 从面板 2.4 起，工作区版本只表示面板版本。`domain/src/model.rs` 中的 `campfire_vm_version!()` 和 `CAMPFIRE_VM_VERSION` 统一指定引擎的嵌入路径、安装目录和历史对照标签。当前运行库与上游加载器的文件长度和摘要在 `service/src/catalog.rs` 固定。升级时同时替换对应引擎目录并复核两份摘要。
+- 上游库位于 `../engines/StarveJIT-1.2.12`。营火 3.0.0 及更早版本沿用上游加载器。公开版旧房间保留[经典版 2.3.0](../engines/Campfire-2.3.0/README.md)，可另选[性能版 2.6.7](../engines/Campfire-2.6.7/README.md) 或[低配优化版 3.0.0](../engines/Campfire-3.0.0/README.md)。3.1.0 到 3.1.5 各自使用独立的加载器和虚拟机，首次安装或修复时解压并验证受支持的内置库。资源库与对应版本一起校验。[查询优化与实体更新](../docs/StarveJIT-progress.md) · [常规更新版源码](../engines/Campfire-3.1.5/README.md)。[原生库启用条件](../docs/ENGINE.md)。
+- 从面板 2.4 起，工作区版本只表示面板版本。`domain/src/model.rs` 中的 各版的版本宏和 `CampfireBuild` 统一指定引擎的嵌入路径、安装目录和历史对照标签。当前运行库与上游加载器的文件长度和摘要在 `service/src/catalog.rs` 固定。升级时同时替换对应引擎目录并复核两份摘要。
 - 2.3 通过世界调度器调用虚拟机原生计时函数。每个世界各有一份计数器，只在面板打开采样窗时累积。JIT 预算重置次数不参与计算。原版及上游版继续使用游戏控制台，过滤停滞时钟。历史读数单独保留，旧长帧不并入新口径。
 - 营火版在独立路径校验和启动。`engine=starvejit` 配合 `campfire_vm=true` 才能启用。缺失此标志的旧房间继续使用原来的引擎。营火版额外核对两份运行库在分片的 `/proc/PID/maps` 中的可执行映射、文件路径和 inode。校验失败时不计入版本对比。
 - 更换内嵌版本时先核对上游发布文件、两个库的实际摘要与对应平台的构建清单。同步调整 `catalog.rs`、`install.rs`、`model.rs` 和来源说明，再重编面板与服务。检查上游的回执格式是否仍然成立。不要放宽到仅检查 `version.txt`。

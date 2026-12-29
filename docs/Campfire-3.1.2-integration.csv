@@ -1,0 +1,9 @@
+runtime,world,grouped_before_f,short_before_f,first_group_cell_size,group_eligible,group_returned,first_short_returned,original_results,repeated_results,same_order,same_first,after_remove,after_add,new_member,small_count,callbacks,returned_third,absent_ok,rebind_ok,restore_ok,explicit_astar,astar_cost,astar_rounds,bt_marker,guard_completed,predicates_detected,predicates_eligible,lua_errors
+StarveJIT-1.2.12-aligned,Master,,,,,,,48,48,1,1,47,48,1,4,3,1,1,1,1,,,,,,,,0
+StarveJIT-1.2.12-aligned,Caves,,,,,,,48,48,1,1,47,48,1,4,3,1,1,1,1,,,,,,,,0
+Campfire-3.1.1-preview,Master,,,,,,,48,48,1,1,47,48,1,4,3,1,1,1,1,,,,,,,,0
+Campfire-3.1.1-preview,Caves,,,,,,,48,48,1,1,47,48,1,4,3,1,1,1,1,,,,,,,,0
+Campfire-3.1.2-intermediate,Master,0,1,195,48,48,0,48,48,1,1,47,48,1,4,3,1,1,1,1,1,6,6,1,1,2,2,0
+Campfire-3.1.2-intermediate,Caves,0,1,199,48,48,0,48,48,1,1,47,48,1,4,3,1,1,1,1,1,6,6,1,1,2,2,0
+Campfire-3.1.2-preview,Master,0,1,194,48,48,0,48,48,1,1,47,48,1,4,3,1,1,1,1,1,6,6,1,1,2,2,0
+Campfire-3.1.2-preview,Caves,0,1,199,48,48,0,48,48,1,1,47,48,1,4,3,1,1,1,1,1,6,6,1,1,2,2,0

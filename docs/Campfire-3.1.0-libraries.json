@@ -1,0 +1,26 @@
+{
+  "StarveJIT-1.2.12-aligned": {
+    "libstarvejit_dst.so": "5ada05bcfd600f9ff64aebcd2b855aed9dfc9c4d818211e38ee54e983c617d5d",
+    "libstarvejit.so": "01439c681057ec14fc88498c799775e8101d1ad031c0f1027b6d813129ed698d"
+  },
+  "Campfire-3.0.0": {
+    "libstarvejit_dst.so": "5ada05bcfd600f9ff64aebcd2b855aed9dfc9c4d818211e38ee54e983c617d5d",
+    "libstarvejit.so": "5b431eaebd2ceb21e9520adf185caa98710724e588a90d42afd00afc83ddee8d",
+    "libcamp_resources.so": "a8ad2bcee0efbc71df040a6e3a5553839fca90cf454b5dce5af668c2135222fc"
+  },
+  "Campfire-3.1.0-delivered": {
+    "libstarvejit_dst.so": "edd058d76df18a9b76653a5b56d4bc5b078a83c246095a8fd68cb3c38cb3b4b5",
+    "libstarvejit.so": "f9df71d62209626e8d414338c2bb5312f02f091262a8a7ead2cf3b03382600b1",
+    "libcamp_resources.so": "8fc8065fa07bfd521c8c34c089a61a01a9382bebc5912c27d1638c67e637d600"
+  },
+  "Campfire-3.1.1-intermediate-A": {
+    "libstarvejit_dst.so": "7ab0d55b0c6d09fda30f12f10aeffc1a8a28b1f7114945991807e890d126189d",
+    "libstarvejit.so": "6f328e6204f51d18091d7e9416f2a8b67c6740e503289b2964e4c205841d1648",
+    "libcamp_resources.so": "8fc8065fa07bfd521c8c34c089a61a01a9382bebc5912c27d1638c67e637d600"
+  },
+  "Campfire-3.1.1-preview": {
+    "libstarvejit_dst.so": "21055b60cb69c1fd17c6346e9323481dfa05e967f37ebafce55c6352f420dfea",
+    "libstarvejit.so": "d294aafe73c4a22119630d895b4eb22d73f5e90316c979c944a647e546957ea2",
+    "libcamp_resources.so": "8fc8065fa07bfd521c8c34c089a61a01a9382bebc5912c27d1638c67e637d600"
+  }
+}

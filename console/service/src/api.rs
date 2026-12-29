@@ -123,7 +123,18 @@ fn summary(s: &Server, user: MemberKey, focus: Option<u32>) -> Http {
         .map(|r| r.id)
         .collect();
     let availability = p.available();
-    let (package, campfire, campfire_preview, campfire_memory) = p.packages();
+    let [
+        package,
+        campfire,
+        campfire_preview,
+        campfire_memory,
+        campfire_simulation,
+        campfire_query,
+        campfire_scene,
+        campfire_motion,
+        campfire_hunt,
+        campfire_flow,
+    ] = p.packages();
     let summary = Summary {
         lab: cfg!(windows),
         ready: availability.is_ok(),
@@ -170,6 +181,12 @@ fn summary(s: &Server, user: MemberKey, focus: Option<u32>) -> Http {
         campfire,
         campfire_preview,
         campfire_memory,
+        campfire_simulation,
+        campfire_query,
+        campfire_scene,
+        campfire_motion,
+        campfire_hunt,
+        campfire_flow,
     };
     data(Ok(summary))
 }
@@ -243,6 +260,24 @@ async fn repair_campfire(State(s): State<App>, h: HeaderMap) -> Http {
 }
 async fn repair_preview(State(s): State<App>, h: HeaderMap) -> Http {
     repair_vm(s, h, Some(CampfireBuild::Preview)).await
+}
+async fn repair_simulation(State(s): State<App>, h: HeaderMap) -> Http {
+    repair_vm(s, h, Some(CampfireBuild::Simulation)).await
+}
+async fn repair_query(State(s): State<App>, h: HeaderMap) -> Http {
+    repair_vm(s, h, Some(CampfireBuild::Query)).await
+}
+async fn repair_scene(State(s): State<App>, h: HeaderMap) -> Http {
+    repair_vm(s, h, Some(CampfireBuild::Scene)).await
+}
+async fn repair_motion(State(s): State<App>, h: HeaderMap) -> Http {
+    repair_vm(s, h, Some(CampfireBuild::Motion)).await
+}
+async fn repair_hunt(State(s): State<App>, h: HeaderMap) -> Http {
+    repair_vm(s, h, Some(CampfireBuild::Hunt)).await
+}
+async fn repair_flow(State(s): State<App>, h: HeaderMap) -> Http {
+    repair_vm(s, h, Some(CampfireBuild::Flow)).await
 }
 async fn repair_memory(State(s): State<App>, h: HeaderMap) -> Http {
     repair_vm(s, h, Some(CampfireBuild::Memory)).await
@@ -566,6 +601,15 @@ pub fn router() -> Router<App> {
         .route("/api/engine/repair-campfire", post(repair_campfire))
         .route("/api/engine/repair-campfire-preview", post(repair_preview))
         .route("/api/engine/repair-campfire-memory", post(repair_memory))
+        .route("/api/engine/repair-campfire-query", post(repair_query))
+        .route("/api/engine/repair-campfire-scene", post(repair_scene))
+        .route("/api/engine/repair-campfire-motion", post(repair_motion))
+        .route("/api/engine/repair-campfire-hunt", post(repair_hunt))
+        .route("/api/engine/repair-campfire-flow", post(repair_flow))
+        .route(
+            "/api/engine/repair-campfire-simulation",
+            post(repair_simulation),
+        )
         .route("/api/status/{id}", get(status))
         .route("/api/sockets/{id}", get(sockets))
         .route("/api/save", post(save))

@@ -140,6 +140,12 @@ impl Layout {
                 CampfireBuild::Base,
                 CampfireBuild::Preview,
                 CampfireBuild::Memory,
+                CampfireBuild::Simulation,
+                CampfireBuild::Query,
+                CampfireBuild::Scene,
+                CampfireBuild::Motion,
+                CampfireBuild::Hunt,
+                CampfireBuild::Flow,
             ] {
                 let (dir, _) = crate::catalog::bundled(build);
                 if !self.root.join(dir).exists() {

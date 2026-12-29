@@ -1095,7 +1095,17 @@ pub fn click(act: &str, id: &str) {
                 if s.locked()
                     || !matches!(
                         id,
-                        "stock" | "starvejit" | "campfire" | "campfire-preview" | "campfire-memory"
+                        "stock"
+                            | "starvejit"
+                            | "campfire"
+                            | "campfire-preview"
+                            | "campfire-memory"
+                            | "campfire-simulation"
+                            | "campfire-query"
+                            | "campfire-scene"
+                            | "campfire-motion"
+                            | "campfire-hunt"
+                            | "campfire-flow"
                     )
                     || (s.summary.lab && id.starts_with("campfire"))
                 {
@@ -1107,15 +1117,33 @@ pub fn click(act: &str, id: &str) {
                     GameEngine::StarveJit
                 };
                 let enhanced = id.starts_with("campfire");
-                let memory = id == "campfire-memory";
+                let flow = id == "campfire-flow";
+                let hunt = flow || id == "campfire-hunt";
+                let motion = hunt || id == "campfire-motion";
+                let scene = motion || id == "campfire-scene";
+                let query = scene || id == "campfire-query";
+                let simulation = query || id == "campfire-simulation";
+                let memory = simulation || id == "campfire-memory";
                 let preview = memory || id == "campfire-preview";
                 if s.room.engine != next
                     || s.room.campfire_vm != enhanced
                     || s.room.campfire_preview != preview
                     || s.room.campfire_memory != memory
+                    || s.room.campfire_simulation != simulation
+                    || s.room.campfire_query != query
+                    || s.room.campfire_scene != scene
+                    || s.room.campfire_motion != motion
+                    || s.room.campfire_hunt != hunt
+                    || s.room.campfire_flow != flow
                 {
                     s.room.campfire_preview = preview;
                     s.room.campfire_memory = memory;
+                    s.room.campfire_simulation = simulation;
+                    s.room.campfire_query = query;
+                    s.room.campfire_scene = scene;
+                    s.room.campfire_motion = motion;
+                    s.room.campfire_hunt = hunt;
+                    s.room.campfire_flow = flow;
                     s.room.engine = next;
                     s.room.campfire_vm = enhanced;
                     s.dirty = s.creating || !s.summary.rooms.iter().any(|old| old == &s.room);
@@ -1307,15 +1335,25 @@ pub fn click(act: &str, id: &str) {
                 let route = match build {
                     CampfireBuild::Preview => "engine/repair-campfire-preview",
                     CampfireBuild::Memory => "engine/repair-campfire-memory",
+                    CampfireBuild::Simulation => "engine/repair-campfire-simulation",
+                    CampfireBuild::Query => "engine/repair-campfire-query",
+                    CampfireBuild::Scene => "engine/repair-campfire-scene",
+                    CampfireBuild::Motion => "engine/repair-campfire-motion",
+                    CampfireBuild::Hunt => "engine/repair-campfire-hunt",
+                    CampfireBuild::Flow => "engine/repair-campfire-flow",
                     CampfireBuild::Base => "engine/repair-campfire",
                 };
                 let package: Package = send(route, &Action::named("repair")).await?;
-                state(|s| {
-                    match build {
-                        CampfireBuild::Preview => s.summary.campfire_preview = package,
-                        CampfireBuild::Memory => s.summary.campfire_memory = package,
-                        CampfireBuild::Base => s.summary.campfire = package,
-                    }
+                state(|s| match build {
+                    CampfireBuild::Preview => s.summary.campfire_preview = package,
+                    CampfireBuild::Memory => s.summary.campfire_memory = package,
+                    CampfireBuild::Simulation => s.summary.campfire_simulation = package,
+                    CampfireBuild::Query => s.summary.campfire_query = package,
+                    CampfireBuild::Scene => s.summary.campfire_scene = package,
+                    CampfireBuild::Motion => s.summary.campfire_motion = package,
+                    CampfireBuild::Hunt => s.summary.campfire_hunt = package,
+                    CampfireBuild::Flow => s.summary.campfire_flow = package,
+                    CampfireBuild::Base => s.summary.campfire = package,
                 });
                 Ok("已校验并恢复营火版运行库，上游版保持不变".into())
             })

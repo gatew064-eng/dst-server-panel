@@ -25,9 +25,26 @@ fn build_assets() {
         fs::write(out.join(format!("{name}.etag")), format!("W/\"{hash:x}\"")).unwrap();
     }
 }
+// Retain older opt-in engines without raising the updater's 32 MiB
+// executable limit. Only immutable, pinned libraries are eligible.
+// They are unpacked on explicit repair or first installation only.
+fn build_previous_engines() {
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    for version in ["3.1.0", "3.1.1", "3.1.2", "3.1.3", "3.1.4"] {
+        for file in ["libstarvejit.so", "libstarvejit_dst.so"] {
+            let path = format!("../../engines/Campfire-{version}/{file}");
+            println!("cargo:rerun-if-changed={path}");
+            let mut zip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            std::io::copy(&mut fs::File::open(path).expect("missing previous engine"), &mut zip)
+                .unwrap();
+            fs::write(out.join(format!("{version}-{file}.gz")), zip.finish().unwrap()).unwrap();
+        }
+    }
+}
 fn main() {
     if std::env::var_os("CARGO_FEATURE_PANEL").is_some() {
         build_assets();
+        build_previous_engines();
     }
     // Embed the verified Ubuntu release in the optional desktop connector.
     println!("cargo:rerun-if-env-changed=CAMPFIRE_RELEASE_TGZ");

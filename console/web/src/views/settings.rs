@@ -72,7 +72,19 @@ fn engine(s: &Page) -> Markup {
     let p = s.summary.package_for(&s.room);
     let current = s.room.engine;
     let campfire = s.room.uses_campfire();
-    let chosen = if s.room.campfire_build() == Some(CampfireBuild::Memory) {
+    let chosen = if s.room.campfire_build() == Some(CampfireBuild::Flow) {
+        "campfire-flow"
+    } else if s.room.campfire_build() == Some(CampfireBuild::Hunt) {
+        "campfire-hunt"
+    } else if s.room.campfire_build() == Some(CampfireBuild::Motion) {
+        "campfire-motion"
+    } else if s.room.campfire_build() == Some(CampfireBuild::Scene) {
+        "campfire-scene"
+    } else if s.room.campfire_build() == Some(CampfireBuild::Query) {
+        "campfire-query"
+    } else if s.room.campfire_build() == Some(CampfireBuild::Simulation) {
+        "campfire-simulation"
+    } else if s.room.campfire_build() == Some(CampfireBuild::Memory) {
         "campfire-memory"
     } else if campfire && s.room.campfire_preview {
         "campfire-preview"
@@ -102,6 +114,12 @@ fn engine(s: &Page) -> Markup {
                         ("campfire","营火版 · 经典","ram",CAMPFIRE_BASE_VERSION,"已有营火房间默认沿用此版。需要对照新内核或排查模组兼容问题时，可切回此版。"),
                         ("campfire-preview","营火版 · 性能","ram",CAMPFIRE_VM_VERSION,"保留 2.6.7 的实体读写优化。原性能预览房间继续使用此版。"),
                         ("campfire-memory","营火版 · 低配优化","ram",CAMPFIRE_MEMORY_VERSION,"优化实体读写、模组私有表和内存页复用。专服 768999 开启多模组省内存且系统支持时，还可压缩并共享只读资源。"),
+                        ("campfire-simulation","营火版 · 模拟优化预览","ram",CAMPFIRE_SIMULATION_VERSION,"保留 3.1.0 的索敌修复、寻路和增量回收。双世界短测的内存低于上游，CPU 仍高于上游。"),
+                        ("campfire-query","营火版 · 查询优化预览","cpu",CAMPFIRE_QUERY_VERSION,"双世界短测中常规 CPU 低于 3.1.0，集中查询更慢。尚未验证四人长服，建议先在备份房间试用。"),
+                        ("campfire-scene","营火版 · 密集索敌预览","cpu",CAMPFIRE_SCENE_VERSION,"同轮双世界离线短测，CPU 比 3.1.1 低 11.27%，比上游高 11.04%。密集索敌已启用，A* 仅用于虚拟房间。四人长服待验证。"),
+                        ("campfire-motion","营火版 · 实体更新预览","cpu",CAMPFIRE_MOTION_VERSION,"优化移动实体、Lua 查表和回收，保留只读资源共享。四人长服尚未验证，建议先用备份房间试用。"),
+                        ("campfire-flow","营火版 · 常规更新预览","cpu",CAMPFIRE_FLOW_VERSION,"双世界离线短测，整服 CPU 比 3.1.4 R1 低 6.94%，比 3.1.3 高 5.60%。保留资源共享，四人长服未验证。建议先在备份副本试用。"),
+                        ("campfire-hunt","营火版 · 洞穴与索敌预览","cpu",CAMPFIRE_HUNT_VERSION,"R1 双世界短测整服 CPU 比参数对齐的上游高 11.52%。保留已有选择，正式房间请先在副本上验证。"),
                         ("stock","官方原版","shield","","直接启动官方专服，适合游戏更新后或排查模组兼容问题。")
                     ]{
                       @if !id.starts_with("campfire") || !s.summary.lab {
@@ -118,7 +136,7 @@ fn engine(s: &Page) -> Markup {
                     }
                 }
                 @if campfire {
-                    p.tuning-note{"基于上游 v"(SJ_VERSION)"，使用独立运行库。保存后下次启动生效。两版性能记录分开统计，遇到卡顿或兼容问题可停服切回原版本。"}
+                    p.tuning-note{"基于上游 v"(SJ_VERSION)"，使用独立运行库。保存后下次启动生效。各版性能记录分开统计，遇到卡顿或兼容问题可停服切回原版本。"}
                 }
             }
             @if current==GameEngine::StarveJit && !s.summary.lab {

@@ -1,0 +1,99 @@
+diff --git a/dst/opt/linux/15_spatial_findentities.inc b/dst/opt/linux/15_spatial_findentities.inc
+index 554fa93..ce2fcc8 100644
+--- a/dst/opt/linux/15_spatial_findentities.inc
++++ b/dst/opt/linux/15_spatial_findentities.inc
+@@ -676,8 +676,14 @@ unsigned sj_fe_test_index_calls(void)
+ 
+ #if defined(CAMP_RUST_QUERY)
+ _Static_assert(sizeof(SjFindEntItem) == 8 && offsetof(SjFindEntItem, guid) == 4,
+                "unexpected hit layout");
++#ifdef CAMP_RUST_DENSE
++#define SJ_FE_GROUPED 0x8000u
++#define camp_target_index camp_group_index
++_Static_assert(sizeof(((SjFeTagIndex *)0)->positions) == 64 &&
++               SJ_FE_CELL_SNAP_MAX_ENT <= 2048u, "unsupported grouped index");
++#endif
+ extern uint32_t camp_target_index(const SjFePackedEntR31 *, uint32_t,
+                                   uint64_t, uint64_t, uint32_t, uint32_t, uint16_t *)
+     __attribute__((visibility("hidden")));
+ typedef struct CampFilter {
+@@ -686,8 +692,14 @@ typedef struct CampFilter {
+   const uint32_t *deny;
+ } CampFilter;
+ _Static_assert(sizeof(CampFilter) == 80 && offsetof(CampFilter, deny) == 72 &&
+                offsetof(CampFilter, first) == 56, "unexpected filter layout");
++#ifdef CAMP_RUST_DENSE
++extern uint32_t camp_group_hits(const SjFePackedEntR31 *, uint32_t, const uint16_t *,
++                                 SjFindEntItem *, const CampFilter *,
++                                 float, float, float, float)
++    __attribute__((visibility("hidden")));
++#endif
+ extern uint32_t camp_refresh_hits(SjFePackedEntR31 *, void *const *, uint32_t,
+                                   SjFindEntItem *, const CampFilter *,
+                                   float, float, float, float)
+     __attribute__((visibility("hidden")));
+@@ -702,8 +714,16 @@ extern uint32_t camp_sparse_hits(const SjFePackedEntR31 *, const uint16_t *, uin
+                                  uint32_t, uint32_t, SjFindEntItem *,
+                                  float, float, float, float)
+     __attribute__((visibility("hidden")));
+ #endif
++static inline int sj_fe_usable_index(uint32_t n)
++{
++#ifdef CAMP_RUST_DENSE
++  if (n & SJ_FE_GROUPED) return 1;
++#endif
++  return n <= SJ_FE_INDEX_LIMIT;
++}
++
+ static const SjFeTagIndex *sj_fe_index_candidates(SjFeCellSnapSlotR31 *sl,
+                                                    uint32_t first, uint32_t second,
+                                                    uint64_t added_bl)
+ {
+@@ -715,9 +735,9 @@ static const SjFeTagIndex *sj_fe_index_candidates(SjFeCellSnapSlotR31 *sl,
+     return NULL;
+   for (i = 0; i < sl->nindex; ++i) {
+     entry = &sl->index[i];
+     if (entry->first == first && entry->second == second)
+-      return entry->count <= SJ_FE_INDEX_LIMIT ? entry : NULL;
++      return sj_fe_usable_index(entry->count) ? entry : NULL;
+   }
+   if (sl->nindex == SJ_FE_INDEX_SLOTS)
+     return NULL;
+   entry = &sl->index[sl->nindex++];
+@@ -727,9 +747,9 @@ static const SjFeTagIndex *sj_fe_index_candidates(SjFeCellSnapSlotR31 *sl,
+   /* Count true matches, not unresolved bloom entries. Overfull lists
+      fall back to the complete radius scan until the next refill. */
+   n = camp_target_index(sl->items, sl->count, a, b, first, second, entry->positions);
+   entry->count = (uint16_t)n;
+-  return n <= SJ_FE_INDEX_LIMIT ? entry : NULL;
++  return sj_fe_usable_index(n) ? entry : NULL;
+ #else
+   entry->count = SJ_FE_INDEX_LIMIT + 1u;
+   n = 0;
+   for (i = 0; i < sl->count; ++i) {
+@@ -933,8 +953,25 @@ SJ_OPT_API size_t sj_find_ent_scan_cells_grow(const SjSpatialCell *cells_beg,
+                 index = sj_fe_index_candidates(sl, must[0], must[0], added_bl);
+               else if (n_oneof == 1u || n_oneof == 2u)
+                 index = sj_fe_index_candidates(sl, oneof[0], oneof[n_oneof-1u], added_bl);
+             }
++#ifdef CAMP_RUST_DENSE
++            if (index && (index->count & SJ_FE_GROUPED)) {
++              /* A group is only an ordered prefilter. Never pass it to
++                 a sparse reader. Unknown filters or short output space
++                 take the existing full-cell path with normal spill rules. */
++              if (filtered && out_items && total <= max_items &&
++                  (index->count & ~SJ_FE_GROUPED) <= max_items-total) {
++#ifdef STARVEJIT_OPT_UNIT_TEST
++                ++sj_fe_test_hits;
++#endif
++                total += camp_group_hits(pitems, cnt, index->positions,
++                                         out_items + total, &filter, qx, qy, qz, r2);
++                continue;
++              }
++              index = NULL;
++            }
++#endif
+             if (index) {
+ #ifdef STARVEJIT_OPT_UNIT_TEST
+               ++sj_fe_test_hits;
+ #endif

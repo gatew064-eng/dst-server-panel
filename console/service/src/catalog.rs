@@ -12,6 +12,71 @@ use std::{
 pub const GAME: &str = "bin64/dontstarve_dedicated_server_nullrenderer_x64";
 pub const CAMPFIRE_DIR: &str = concat!("campfire-", camp_core::campfire_vm_version!());
 pub const MEMORY_DIR: &str = concat!("campfire-", camp_core::campfire_memory_version!());
+pub const SIMULATION_DIR: &str = concat!("campfire-", camp_core::campfire_simulation_version!());
+pub const SIMULATION_LIB: (u64, &str) = (
+    1777464,
+    "f9df71d62209626e8d414338c2bb5312f02f091262a8a7ead2cf3b03382600b1",
+);
+pub const SIMULATION_LOADER: (u64, &str) = (
+    2334160,
+    "edd058d76df18a9b76653a5b56d4bc5b078a83c246095a8fd68cb3c38cb3b4b5",
+);
+pub const QUERY_DIR: &str = concat!("campfire-", camp_core::campfire_query_version!());
+pub const QUERY_LIB: (u64, &str) = (
+    1_779_608,
+    "d294aafe73c4a22119630d895b4eb22d73f5e90316c979c944a647e546957ea2",
+);
+pub const QUERY_LOADER: (u64, &str) = (
+    2_352_432,
+    "21055b60cb69c1fd17c6346e9323481dfa05e967f37ebafce55c6352f420dfea",
+);
+pub const SCENE_DIR: &str = concat!("campfire-", camp_core::campfire_scene_version!());
+pub const SCENE_LIB: (u64, &str) = (
+    1_791_384,
+    "b7de8b69f05c5c69015d86c088c0a6015208a91f08b2c97663f2f689228f4c15",
+);
+pub const SCENE_LOADER: (u64, &str) = (
+    2_379_272,
+    "dfb0a0e49e83d1a28de06db022670ab8e4bd8b8a068c366542620fc404e0de7d",
+);
+pub const MOTION_DIR: &str = concat!("campfire-", camp_core::campfire_motion_version!());
+pub const MOTION_LIB: (u64, &str) = (
+    1_794_568,
+    "a5a326fce5d5e4b63a7d14ed37698af88517e98c0f0643650a527cada71f354c",
+);
+pub const MOTION_LOADER: (u64, &str) = (
+    2_388_112,
+    "061a9088468a69150e32b0f99dffe2a69a3f0a558367b9a4caf28421c95abca7",
+);
+pub const HUNT_DIR: &str = concat!("campfire-", camp_core::campfire_hunt_version!());
+pub const HUNT_LIB: (u64, &str) = (
+    1_797_272,
+    "85ce2785953899afd6a30887490e3220824c02b714d6a410a1b491de2af0b67e",
+);
+pub const HUNT_LOADER: (u64, &str) = (
+    2_428_336,
+    "77ddf1d5abcaba2894f986fa4c9366a3fbfcf30a4e92b45ab1e456a34044d16d",
+);
+pub const FLOW_DIR: &str = concat!("campfire-", camp_core::campfire_flow_version!());
+pub const FLOW_LIB: (u64, &str) = (
+    1_795_144,
+    "f1ea41a61075b88ba4e71486e85c0189b637211e2d8f5d00d4c9d213ff85f2a8",
+);
+pub const FLOW_LOADER: (u64, &str) = (
+    2_435_552,
+    "1e7dfee151547e15f571141011eaf958ffac268857f4d436d644707a005cb9f5",
+);
+pub const SIMULATION_RESOURCE: (u64, &str) = (
+    36256,
+    "8fc8065fa07bfd521c8c34c089a61a01a9382bebc5912c27d1638c67e637d600",
+);
+pub fn resource_lib(dir: &Path) -> Option<(u64, &'static str)> {
+    match dir.file_name().and_then(|s| s.to_str()) {
+        Some(MEMORY_DIR) => Some(RESOURCE_LIB),
+        Some(SIMULATION_DIR | QUERY_DIR | SCENE_DIR | MOTION_DIR | HUNT_DIR | FLOW_DIR) => Some(SIMULATION_RESOURCE),
+        _ => None,
+    }
+}
 pub const RESOURCE_FILE: &str = "libcamp_resources.so";
 pub const RESOURCE_LIB: (u64, &str) = (
     36_272,
@@ -35,6 +100,12 @@ pub fn bundled(build: CampfireBuild) -> (&'static str, (u64, &'static str)) {
         CampfireBuild::Base => (BASE_DIR, BASE_LIB),
         CampfireBuild::Preview => (CAMPFIRE_DIR, CAMPFIRE_LIB),
         CampfireBuild::Memory => (MEMORY_DIR, MEMORY_LIB),
+        CampfireBuild::Simulation => (SIMULATION_DIR, SIMULATION_LIB),
+        CampfireBuild::Query => (QUERY_DIR, QUERY_LIB),
+        CampfireBuild::Scene => (SCENE_DIR, SCENE_LIB),
+        CampfireBuild::Motion => (MOTION_DIR, MOTION_LIB),
+        CampfireBuild::Hunt => (HUNT_DIR, HUNT_LIB),
+        CampfireBuild::Flow => (FLOW_DIR, FLOW_LIB),
     }
 }
 
@@ -126,13 +197,40 @@ pub fn ver(s: &str) -> Option<[u32; 3]> {
 // a file dropped next to a stock install nor a missing pointer can add builds.
 pub fn manifest(dir: &Path) -> Result<Manifest, String> {
     let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    if matches!(name, CAMPFIRE_DIR | BASE_DIR | MEMORY_DIR) {
-        // Same supported game binaries and unmodified upstream loader.
+    if matches!(
+        name,
+        CAMPFIRE_DIR | BASE_DIR | MEMORY_DIR | SIMULATION_DIR | QUERY_DIR | SCENE_DIR | MOTION_DIR | HUNT_DIR | FLOW_DIR
+    ) {
+        // The game allowlist is shared. Only 3.1 needs the matching loader.
         // Upstream release selection never extends this compatibility list.
         let mut base = built_in();
         let (size, digest) = match name {
             BASE_DIR => BASE_LIB,
             MEMORY_DIR => MEMORY_LIB,
+            SCENE_DIR => {
+                base.libs[0] = (SCENE_LOADER.0, SCENE_LOADER.1.into());
+                SCENE_LIB
+            }
+            MOTION_DIR => {
+                base.libs[0] = (MOTION_LOADER.0, MOTION_LOADER.1.into());
+                MOTION_LIB
+            }
+            HUNT_DIR => {
+                base.libs[0] = (HUNT_LOADER.0, HUNT_LOADER.1.into());
+                HUNT_LIB
+            }
+            FLOW_DIR => {
+                base.libs[0] = (FLOW_LOADER.0, FLOW_LOADER.1.into());
+                FLOW_LIB
+            }
+            QUERY_DIR => {
+                base.libs[0] = (QUERY_LOADER.0, QUERY_LOADER.1.into());
+                QUERY_LIB
+            }
+            SIMULATION_DIR => {
+                base.libs[0] = (SIMULATION_LOADER.0, SIMULATION_LOADER.1.into());
+                SIMULATION_LIB
+            }
             _ => CAMPFIRE_LIB,
         };
         base.libs[1] = (size, digest.into());
@@ -181,13 +279,10 @@ pub fn verify(dir: &Path) -> Result<(), String> {
             return Err(format!("{name} 缺失或校验不符，请停服后恢复或切换版本"));
         }
     }
-    if dir.file_name().and_then(|n| n.to_str()) == Some(MEMORY_DIR) {
+    if let Some((len, expected)) = resource_lib(dir) {
         let p = dir.join(RESOURCE_FILE);
-        if p.is_symlink()
-            || !p.is_file()
-            || digest(&p, RESOURCE_LIB.0).as_deref().ok() != Some(RESOURCE_LIB.1)
-        {
-            return Err("营火原生资源库缺失或校验不符，请停服后修复营火低配优化版".into());
+        if p.is_symlink() || !p.is_file() || digest(&p, len).as_deref().ok() != Some(expected) {
+            return Err("营火原生资源库缺失或校验不符，请停服后修复所选营火版".into());
         }
     }
     Ok(())
